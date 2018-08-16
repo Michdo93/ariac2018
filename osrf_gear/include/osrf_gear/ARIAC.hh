@@ -292,7 +292,7 @@ namespace ariac
     public: bool isFaulty;
 
     /// \brief Pose in which the product should be placed.
-    public: math::Pose pose;
+    public: ignition::math::Pose3d pose;
 
   };
 
