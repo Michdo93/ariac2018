@@ -7,12 +7,30 @@
 @[if arm.type == 'ur10']@
   <xacro:include filename="$(find osrf_gear)/launch/ur10/ur10.urdf.xacro" />
   <xacro:property name="wrist_link" value="wrist_3_link" />
+  <xacro:property name="base_link" value="base_link" />
+@[end if]@
+@[if arm.type == 'iiwa14']@
+  <xacro:include filename="$(find osrf_gear)/vendor/iiwa_description/urdf/iiwa14.urdf.xacro" />
+  <xacro:property name="wrist_link" value="iiwa_link_7" />
+  <xacro:property name="base_link" value="iiwa_link_0" />
 @[end if]@
 
   <!-- vacuum gripper -->
   <xacro:include filename="$(find osrf_gear)/launch/vacuum_gripper/vacuum_gripper.urdf.xacro" />
 
   <xacro:create_vacuum_gripper wrist_link="${wrist_link}" >
+@[if arm.type == 'ur10']@
+    <origin xyz="0 0.1 0" rpy="${90 * 0.0174533} 0 0" />
+@[end if]@
+@[if arm.type == 'iiwa14']@
+    <origin xyz="0 0.0 0.053" rpy="3.1416 0 0" />
+@[end if]@
+
+    <grippable_model_types>
+@[for model_name in possible_products]@
+        <type>@(model_name)</type>
+@[end for]@
+    </grippable_model_types>
     <drops_info>
 @[if drops]@
       <drops>
@@ -23,6 +41,9 @@
             <max>@(' '.join(drop_region.max))</max>
             <destination>@(' '.join(drop_region.destination.xyz)) @(' '.join(drop_region.destination.rpy))</destination>
             <type>@(drop_region.type)</type>
+@[if drop_region.frame != "world"]@
+            <frame>@(drop_region.frame)</frame>
+@[end if]@
           </drop_region>
 @[end for]@
         </drop_regions>
@@ -35,7 +56,7 @@
   <!-- linear arm actuator -->
   <xacro:include filename="$(find osrf_gear)/launch/linear_arm_actuator/linear_arm_actuator.urdf.xacro" />
 
-  <xacro:create_linear_arm_actuator base_link="base_link" />
+  <xacro:create_linear_arm_actuator base_link="${base_link}" />
 
   <!-- world link -->
   <link name="world" />
@@ -43,7 +64,7 @@
   <joint name="world_joint" type="fixed">
     <parent link="world" />
     <child link="linear_arm_actuator" />
-    <origin xyz="0.3 0.0 0.9" rpy="0.0 0.0 0.0" />
+    <origin xyz="@(' '.join(arm.pose.xyz))" rpy="@(' '.join(arm.pose.rpy))" />
   </joint>
 
   <!-- sensor links and fixed joints -->
@@ -68,19 +89,6 @@
     <origin xyz="@(' '.join([pose.xyz[0], pose.xyz[1], str(bin_height)]))" rpy="@(' '.join(pose.rpy))" />
   </joint>
 @[end for]@
-  <!-- agv load point frames -->
-  <link name="agv1_load_point_frame" />
-  <joint name="agv1_load_point_joint" type="fixed">
-    <parent link="world" />
-    <child link="agv1_load_point_frame" />
-    <origin xyz="0.3 3.3 0.75" rpy="0 0 3.1415" />
-  </joint>
-  <link name="agv2_load_point_frame" />
-  <joint name="agv2_load_point_joint" type="fixed">
-    <parent link="world" />
-    <child link="agv2_load_point_frame" />
-    <origin xyz="0.3 -3.3 0.75" rpy="0 0 0" />
-  </joint>
   <link name="belt_frame" />
   <joint name="belt_joint" type="fixed">
     <parent link="world" />
