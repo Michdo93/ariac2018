@@ -50,6 +50,10 @@ install(FILES
  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/config
 )
 
+# Install all the launch files
+install(DIRECTORY launch/
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch)
+
 #############
 ## Testing ##
 #############
