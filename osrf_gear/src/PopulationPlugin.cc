@@ -191,7 +191,7 @@ void PopulationPlugin::Load(physics::WorldPtr _world, sdf::ElementPtr _sdf)
   if (_sdf->HasElement("frame"))
   {
     std::string frameName = _sdf->Get<std::string>("frame");
-    this->dataPtr->frame = this->dataPtr->world->EntityByName(frameName);
+    this->dataPtr->frame = this->dataPtr->world->GetEntity(frameName);
     if (!this->dataPtr->frame) {
       gzthrow(std::string("The frame '") + frameName + "' does not exist");
     }
@@ -271,7 +271,7 @@ void PopulationPlugin::Load(physics::WorldPtr _world, sdf::ElementPtr _sdf)
   else
     this->Restart();
 
-  this->dataPtr->lastUpdateTime = this->dataPtr->world->SimTime();
+  this->dataPtr->lastUpdateTime = this->dataPtr->world->GetSimTime();
 
   // Listen on the activation topic, if present. This topic is used for
   // manual activation.
@@ -300,7 +300,7 @@ void PopulationPlugin::Pause()
 
   this->dataPtr->enabled = false;
   this->dataPtr->elapsedWhenPaused =
-    this->dataPtr->world->SimTime() - this->dataPtr->startTime;
+    this->dataPtr->world->GetSimTime() - this->dataPtr->startTime;
 
   gzmsg << "Object population paused" << std::endl;
 }
@@ -312,7 +312,7 @@ void PopulationPlugin::Resume()
     return;
 
   this->dataPtr->enabled = true;
-  this->dataPtr->startTime = this->dataPtr->world->SimTime() -
+  this->dataPtr->startTime = this->dataPtr->world->GetSimTime() -
     this->dataPtr->elapsedWhenPaused;
 
    gzmsg << "Object population resumed" << std::endl;
@@ -323,7 +323,7 @@ void PopulationPlugin::Restart()
 {
   this->dataPtr->enabled = true;
   this->dataPtr->elapsedEquivalentTime = 0;
-  this->dataPtr->startTime = this->dataPtr->world->SimTime();
+  this->dataPtr->startTime = this->dataPtr->world->GetSimTime();
   this->dataPtr->objects = this->dataPtr->initialObjects;
 
   // gzmsg << "Object population restarted" << std::endl;
@@ -343,7 +343,7 @@ void PopulationPlugin::OnUpdate()
 
   if (!this->dataPtr->enabled)
   {
-    this->dataPtr->lastUpdateTime = this->dataPtr->world->SimTime();
+    this->dataPtr->lastUpdateTime = this->dataPtr->world->GetSimTime();
     return;
   }
 
@@ -355,13 +355,13 @@ void PopulationPlugin::OnUpdate()
     }
     else
     {
-      this->dataPtr->lastUpdateTime = this->dataPtr->world->SimTime();
+      this->dataPtr->lastUpdateTime = this->dataPtr->world->GetSimTime();
       return;
     }
   }
 
   // Check whether spawn a new object from the list.
-  auto elapsedTime = this->dataPtr->world->SimTime() - this->dataPtr->lastUpdateTime;
+  auto elapsedTime = this->dataPtr->world->GetSimTime() - this->dataPtr->lastUpdateTime;
   // The rate modifier has the effect of slowing down sim time in this plugin.
   // If the rate modifier is 0.5, we will wait for twice as much time before spawning a new object.
   this->dataPtr->elapsedEquivalentTime += elapsedTime.Double() * this->dataPtr->rateModifier;
@@ -370,7 +370,7 @@ void PopulationPlugin::OnUpdate()
     auto obj = this->dataPtr->objects.front();
     if (this->dataPtr->frame)
     {
-      auto framePose = this->dataPtr->frame->WorldPose();//.Ign();
+      auto framePose = this->dataPtr->frame->GetWorldPose();//.Ign();
       ignition::math::Matrix4d transMat(framePose);
       ignition::math::Matrix4d pose_local(obj.pose);//.Ign());
       obj.pose = (transMat * pose_local).Pose();
@@ -396,7 +396,7 @@ void PopulationPlugin::OnUpdate()
 
     // Get a unique name for the object.
     modelName += "_" + std::to_string(index);
-    auto modelPtr = this->dataPtr->world->ModelByName(modelName);
+    auto modelPtr = this->dataPtr->world->GetModelByName(modelName);
     if (modelPtr)
     {
       // Move it to the target pose.
@@ -409,7 +409,7 @@ void PopulationPlugin::OnUpdate()
     this->dataPtr->objects.erase(this->dataPtr->objects.begin());
     this->dataPtr->elapsedEquivalentTime = 0.0;
   }
-    this->dataPtr->lastUpdateTime = this->dataPtr->world->SimTime();
+    this->dataPtr->lastUpdateTime = this->dataPtr->world->GetSimTime();
 }
 
 /////////////////////////////////////////////////
@@ -459,7 +459,7 @@ void PopulationPlugin::Publish() const
 /////////////////////////////////////////////////
 bool PopulationPlugin::TimeToExecute()
 {
-  gazebo::common::Time curTime = this->dataPtr->world->SimTime();
+  gazebo::common::Time curTime = this->dataPtr->world->GetSimTime();
   // We're using a custom update rate.
   if (this->dataPtr->updateRate <= 0)
     return true;

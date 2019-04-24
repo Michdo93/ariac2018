@@ -59,10 +59,10 @@ void LogPlaybackPlugin::OnWorldCreated()
 
   this->world = gazebo::physics::get_world();
 
-  std::cout << "World created. Model count: " << this->world->ModelCount()
+  std::cout << "World created. Model count: " << this->world->GetModelCount()
             << std::endl;
 
-  gazebo::physics::Model_V models = this->world->Models();
+  gazebo::physics::Model_V models = this->world->GetModels();
 
   for (gazebo::physics::ModelPtr model : models)
   {
@@ -98,9 +98,9 @@ void LogPlaybackPlugin::Update()
 {
   for (gazebo::physics::ModelPtr box : this->boxes)
   {
-    double xPos = box->WorldPose().Pos().X();
-    double yPos = box->WorldPose().Pos().Y();
-    double zPos = box->WorldPose().Pos().Z();
+    double xPos = box->GetWorldPose().pos.x;
+    double yPos = box->GetWorldPose().pos.y;
+    double zPos = box->GetWorldPose().pos.z;
     // Toggle the box's visuals when it reaches the end of the belt.
     if ((yPos < -2.8 && !this->toggled[box->GetName()]) ||
         (yPos > -2.8 && this->toggled[box->GetName()]))
@@ -126,7 +126,7 @@ void LogPlaybackPlugin::Update()
 
   // A drone may collect multiple boxes in a single trial.
   // Disable the drone's box visual at the start of repeat animations.
-  if (this->droneBoxEnabled && this->drone->WorldPose().Pos().X() < -1.0)
+  if (this->droneBoxEnabled && this->drone->GetWorldPose().pos.x < -1.0)
   {
     this->droneBoxEnabled = false;
     gazebo::msgs::GzString toggleMsg;

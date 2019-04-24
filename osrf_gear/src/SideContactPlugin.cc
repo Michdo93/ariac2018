@@ -50,7 +50,7 @@ void SideContactPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   this->model = _model;
   this->world = this->model->GetWorld();
   this->node = transport::NodePtr(new transport::Node());
-  this->node->Init(this->world->Name());
+  this->node->Init(this->world->GetName());
 
   this->contactSensorName = _sdf->Get<std::string>("contact_sensor_name");
   bool sensorFound = this->FindContactSensor();
@@ -109,7 +109,7 @@ void SideContactPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
     }
   }
 
-  this->lastUpdateTime = this->world->SimTime();
+  this->lastUpdateTime = this->world->GetSimTime();
 
   // FIXME: how to not hard-code this gazebo prefix?
   std::string contactTopic = "/gazebo/" + this->scopedContactSensorName;
@@ -131,7 +131,7 @@ bool SideContactPlugin::FindContactSensor()
   for (const auto &link : links)
   {
     std::string scopedContactSensorName =
-      this->world->Name() + "::" + link->GetScopedName() + "::" + this->contactSensorName;
+      this->world->GetName() + "::" + link->GetScopedName() + "::" + this->contactSensorName;
     for (unsigned int i = 0; i < link->GetSensorCount(); ++i)
     {
       if (link->GetSensorName(i) == scopedContactSensorName)
@@ -185,7 +185,7 @@ void SideContactPlugin::CalculateContactingLinks()
     }
 
     physics::CollisionPtr collisionPtr =
-      boost::static_pointer_cast<physics::Collision>(this->world->EntityByName(*collision));
+      boost::static_pointer_cast<physics::Collision>(this->world->GetEntity(*collision));
     if (collisionPtr) { // ensure the collision hasn't been deleted
       this->contactingLinks.insert(collisionPtr->GetLink());
     }
@@ -230,7 +230,7 @@ bool SideContactPlugin::TimeToExecute()
   if (this->updateRate <= 0)
     return true;
 
-  gazebo::common::Time curTime = this->world->SimTime();
+  gazebo::common::Time curTime = this->world->GetSimTime();
   auto dt = (curTime - this->lastUpdateTime).Double();
   if (dt < 0)
   {
