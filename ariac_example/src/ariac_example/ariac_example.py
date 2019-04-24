@@ -21,7 +21,8 @@ import rospy
 
 from osrf_gear.msg import Order
 from osrf_gear.msg import VacuumGripperState
-from osrf_gear.srv import AGVControl
+from osrf_gear.srv import ConveyorBeltControl
+from osrf_gear.srv import DroneControl
 from osrf_gear.srv import VacuumGripperControl
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
@@ -68,29 +69,50 @@ def control_gripper(enabled):
     return response.success
 
 
-def control_agv(index, kit_type):
-    rospy.loginfo("Waiting for AGV control to be ready...")
-    name = '/ariac/agv' + str(index)
+def control_drone(shipment_type):
+    rospy.loginfo("Waiting for drone control to be ready...")
+    name = '/ariac/drone'
     rospy.wait_for_service(name)
-    rospy.loginfo("AGV control is now ready.")
-    rospy.loginfo("Requesting AGV control...")
+    rospy.loginfo("Drone control is now ready.")
+    rospy.loginfo("Requesting drone control...")
 
     try:
-        agv_control = rospy.ServiceProxy(name, AGVControl)
-        response = agv_control(kit_type)
+        drone_control = rospy.ServiceProxy(name, DroneControl)
+        response = drone_control(shipment_type)
     except rospy.ServiceException as exc:
-        rospy.logerr("Failed to control the AGV: %s" % exc)
+        rospy.logerr("Failed to control the drone: %s" % exc)
         return False
     if not response.success:
-        rospy.logerr("Failed to control the AGV: %s" % response)
+        rospy.logerr("Failed to control the drone: %s" % response)
     else:
-        rospy.loginfo("AGV controlled successfully")
+        rospy.loginfo("Drone controlled successfully")
     return response.success
 
 
-class MyCompetitionClass(object):
+def control_conveyor(power):
+    rospy.loginfo("Waiting for conveyor control to be ready...")
+    name = '/ariac/conveyor/control'
+    rospy.wait_for_service(name)
+    rospy.loginfo("Conveyor control is now ready.")
+    rospy.loginfo("Requesting conveyor control...")
+
+    try:
+        conveyor_control = rospy.ServiceProxy(name, ConveyorBeltControl)
+        response = conveyor_control(power)
+    except rospy.ServiceException as exc:
+        rospy.logerr("Failed to control the conveyor: %s" % exc)
+        return False
+    if not response.success:
+        rospy.logerr("Failed to control the conveyor: %s" % response)
+    else:
+        rospy.loginfo("Conveyor controlled successfully")
+    return response.success
+
+
+class MyCompetitionClass:
     def __init__(self):
-        self.joint_trajectory_publisher = rospy.Publisher("/ariac/arm/command", JointTrajectory, queue_size=10, latch=True) #MSC
+        self.joint_trajectory_publisher = \
+            rospy.Publisher("/ariac/arm/command", JointTrajectory, queue_size=10)
         self.current_comp_state = None
         self.received_orders = []
         self.current_joint_state = None
@@ -99,13 +121,14 @@ class MyCompetitionClass(object):
         self.last_gripper_state_print = time.time()
         self.has_been_zeroed = False
         self.arm_joint_names = [
-            'elbow_joint',
-            'linear_arm_actuator_joint',
-            'shoulder_lift_joint',
-            'shoulder_pan_joint',
-            'wrist_1_joint',
-            'wrist_2_joint',
-            'wrist_3_joint',
+            'iiwa_joint_1',
+            'iiwa_joint_2',
+            'iiwa_joint_3',
+            'iiwa_joint_4',
+            'iiwa_joint_5',
+            'iiwa_joint_6',
+            'iiwa_joint_7',
+            'linear_arm_actuator_joint'
         ]
 
     def comp_state_callback(self, msg):
