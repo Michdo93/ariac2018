@@ -113,18 +113,6 @@ void ROSLogicalCameraPlugin::Load(physics::ModelPtr _parent, sdf::ElementPtr _sd
     }
   }
 
-  this->anonymizeModels = false;
-  if (_sdf->HasElement("anonymize_models"))
-  {
-    this->anonymizeModels = _sdf->Get<bool>("anonymize_models");
-  }
-  if (this->anonymizeModels)
-  {
-    ROS_DEBUG("Anonymizing model types");
-  } else {
-    ROS_DEBUG("Not anonymizing model types");
-  }
-
   this->modelFramePrefix = this->name + "_";
   if (_sdf->HasElement("model_frame_prefix"))
   {
@@ -134,7 +122,7 @@ void ROSLogicalCameraPlugin::Load(physics::ModelPtr _parent, sdf::ElementPtr _sd
 
   this->model = _parent;
   this->node = transport::NodePtr(new transport::Node());
-  this->node->Init(this->model->GetWorld()->Name());
+  this->node->Init(this->model->GetWorld()->GetName());
   this->rosnode = new ros::NodeHandle(this->robotNamespace);
 
   this->FindLogicalCamera();
@@ -143,9 +131,9 @@ void ROSLogicalCameraPlugin::Load(physics::ModelPtr _parent, sdf::ElementPtr _sd
     gzerr << "No logical camera found on any link\n";
     return;
   }
-  ignition::math::Vector3d kitTrayPosition = ignition::math::Vector3d(0, 0.15, 0.75);
-  ignition::math::Quaterniond kitTrayOrientation = ignition::math::Quaterniond(1, 0, 0, 0);
-  this->kitTrayToAgv = ignition::math::Pose3d(kitTrayPosition, kitTrayOrientation);
+  math::Vector3 kitTrayPosition = math::Vector3(0, 0.15, 0.75);
+  math::Quaternion kitTrayOrientation = math::Quaternion(1, 0, 0, 0);
+  this->kitTrayToAgv = math::Pose(kitTrayPosition, kitTrayOrientation);
 
   // Handle noise model settings.
   if (_sdf->HasElement("position_noise"))
@@ -170,15 +158,8 @@ void ROSLogicalCameraPlugin::Load(physics::ModelPtr _parent, sdf::ElementPtr _sd
           &ROSLogicalCameraPlugin::OnImage, this);
   gzdbg << "Subscribing to gazebo topic: " << this->sensor->Topic() << "\n";
 
-  this->imagePub = this->rosnode->advertise<osrf_gear::LogicalCameraImage>(imageTopic_ros, 1, false);
+  this->imagePub = this->rosnode->advertise<osrf_gear::LogicalCameraImage>(imageTopic_ros, 1, true);
   gzdbg << "Publishing to ROS topic: " << imagePub.getTopic() << "\n";
-
-  if (_sdf->HasElement("activation_topic"))
-  {
-    std::string activationTopic = _sdf->Get<std::string>("activation_topic");
-    this->activationSub = this->node->Subscribe(activationTopic,
-            &ROSLogicalCameraPlugin::OnActivationMsg, this);
-  }
 
  transformBroadcaster = boost::shared_ptr<tf::TransformBroadcaster>(new tf::TransformBroadcaster());
 }
@@ -210,27 +191,23 @@ void ROSLogicalCameraPlugin::FindLogicalCamera()
 /////////////////////////////////////////////////
 void ROSLogicalCameraPlugin::OnImage(ConstLogicalCameraImagePtr &_msg)
 {
-  if (!this->publishing)
-  {
-    return;
-  }
   osrf_gear::LogicalCameraImage imageMsg;
-  ignition::math::Vector3d cameraPosition = ignition::math::Vector3d(msgs::ConvertIgn(_msg->pose().position()));
-  ignition::math::Quaterniond cameraOrientation = ignition::math::Quaterniond(
+  math::Vector3 cameraPosition = math::Vector3(msgs::ConvertIgn(_msg->pose().position()));
+  math::Quaternion cameraOrientation = math::Quaternion(
     msgs::ConvertIgn(_msg->pose().orientation()));
-  ignition::math::Pose3d cameraPose = ignition::math::Pose3d(cameraPosition, cameraOrientation);
+  math::Pose cameraPose = math::Pose(cameraPosition, cameraOrientation);
   this->PublishTF(cameraPose, "world", this->name + "_frame");
 
-  imageMsg.pose.position.x = cameraPosition.X();
-  imageMsg.pose.position.y = cameraPosition.Y();
-  imageMsg.pose.position.z = cameraPosition.Z();
-  imageMsg.pose.orientation.x = cameraOrientation.X();
-  imageMsg.pose.orientation.y = cameraOrientation.Y();
-  imageMsg.pose.orientation.z = cameraOrientation.Z();
-  imageMsg.pose.orientation.w = cameraOrientation.W();
+  imageMsg.pose.position.x = cameraPosition.x;
+  imageMsg.pose.position.y = cameraPosition.y;
+  imageMsg.pose.position.z = cameraPosition.z;
+  imageMsg.pose.orientation.x = cameraOrientation.x;
+  imageMsg.pose.orientation.y = cameraOrientation.y;
+  imageMsg.pose.orientation.z = cameraOrientation.z;
+  imageMsg.pose.orientation.w = cameraOrientation.w;
 
   std::ostringstream logStream;
-  ignition::math::Pose3d modelPose;
+  math::Pose modelPose;
   for (int i = 0; i < _msg->model_size(); ++i)
   {
     std::string modelName = _msg->model(i).name();
@@ -243,32 +220,20 @@ void ROSLogicalCameraPlugin::OnImage(ConstLogicalCameraImagePtr &_msg)
     else
     {
       logStream << "Publishing model: " << modelName << " of type: " << modelType << std::endl;
-      ignition::math::Vector3d modelPosition = ignition::math::Vector3d(
+      math::Vector3 modelPosition = math::Vector3(
         msgs::ConvertIgn(_msg->model(i).pose().position()));
-      ignition::math::Quaterniond modelOrientation = ignition::math::Quaterniond(
+      math::Quaternion modelOrientation = math::Quaternion(
         msgs::ConvertIgn(_msg->model(i).pose().orientation()));
-      modelPose = ignition::math::Pose3d(modelPosition, modelOrientation);
+      modelPose = math::Pose(modelPosition, modelOrientation);
 
-      std::string modelNameToUse;
-      std::string modelTypeToUse;
-      if (this->anonymizeModels)
-      {
-        modelNameToUse = "model_" + ariac::DetermineModelId(modelName);
-        modelTypeToUse = "model";
-      }
-      else
-      {
-        modelNameToUse = ariac::TrimNamespace(modelName);
-        modelTypeToUse = modelType;
-      }
-      std::string modelFrameId = this->modelFramePrefix + modelNameToUse + "_frame";
+      std::string modelFrameId = this->modelFramePrefix + ariac::TrimNamespace(modelName) + "_frame";
 
       bool isAgv = modelType == "agv1" || modelType == "agv2";
       if (isAgv)
       {
         // If AGVs are detected, also publish the pose to the respective kit tray.
         // Add noise to the kit tray pose, not the AGV base (it is too much noise by the time the tray pose is extrapolated)
-        auto noisyKitTrayPose = ignition::math::Pose3d(this->kitTrayToAgv);
+        auto noisyKitTrayPose = math::Pose(this->kitTrayToAgv);
         this->AddNoise(noisyKitTrayPose);
         if (modelType == "agv1")
         {
@@ -283,13 +248,13 @@ void ROSLogicalCameraPlugin::OnImage(ConstLogicalCameraImagePtr &_msg)
       {
         this->AddNoise(modelPose);
       }
-      this->AddModelToMsg(modelTypeToUse, modelPose, imageMsg);
+      this->AddModelToMsg(modelType, modelPose, imageMsg);
       this->PublishTF(modelPose, this->name + "_frame", modelFrameId);
 
     }
 
     // Check any children models
-    auto modelPtr = this->world->ModelByName(modelName);
+    auto modelPtr = this->world->GetModel(modelName);
     auto nestedModels = modelPtr->NestedModels();
     for (auto nestedModel : nestedModels)
     {
@@ -302,11 +267,10 @@ void ROSLogicalCameraPlugin::OnImage(ConstLogicalCameraImagePtr &_msg)
       }
       logStream << "Publishing model: " << modelName << " of type: " << modelType  << std::endl;
       // Convert the world pose of the model into the camera frame
-      modelPose = (nestedModel->WorldPose()) - cameraPose;
+      modelPose = (nestedModel->GetWorldPose()) - cameraPose;
       this->AddNoise(modelPose);
       this->AddModelToMsg(modelType, modelPose, imageMsg);
-      // Do not publish TF information for nested models (kit_tray) because it's not accurate.
-      // See https://bitbucket.org/osrf/ariac/issues/54.
+      // Do not publish TF information for nested models (kit_tray).
       // this->PublishTF(modelPose, this->name + "_frame", this->modelFramePrefix + ariac::TrimNamespace(modelName) + "_frame");
     }
   }
@@ -336,17 +300,17 @@ bool ROSLogicalCameraPlugin::ModelToPublish(
   return publishModel;
 }
 
-void ROSLogicalCameraPlugin::AddNoise(ignition::math::Pose3d & pose)
+void ROSLogicalCameraPlugin::AddNoise(math::Pose & pose)
 {
   if (this->noiseModels.find("POSITION_NOISE") != this->noiseModels.end())
   {
     // Apply additive noise to the model position
-    pose.Pos().X() =
-      this->noiseModels["POSITION_NOISE"]->Apply(pose.Pos().X());
-    pose.Pos().Y() =
-      this->noiseModels["POSITION_NOISE"]->Apply(pose.Pos().Y());
-    pose.Pos().Z() =
-      this->noiseModels["POSITION_NOISE"]->Apply(pose.Pos().Z());
+    pose.pos.x =
+      this->noiseModels["POSITION_NOISE"]->Apply(pose.pos.x);
+    pose.pos.y =
+      this->noiseModels["POSITION_NOISE"]->Apply(pose.pos.y);
+    pose.pos.z =
+      this->noiseModels["POSITION_NOISE"]->Apply(pose.pos.z);
   }
 
   if (this->noiseModels.find("ORIENTATION_NOISE") != this->noiseModels.end())
@@ -355,54 +319,37 @@ void ROSLogicalCameraPlugin::AddNoise(ignition::math::Pose3d & pose)
     double r = this->noiseModels["ORIENTATION_NOISE"]->Apply(0.0);
     double p = this->noiseModels["ORIENTATION_NOISE"]->Apply(0.0);
     double y = this->noiseModels["ORIENTATION_NOISE"]->Apply(0.0);
-    ignition::math::Quaterniond pert = ignition::math::Quaterniond(r, p, y);
-    pose.Rot() *= pert;
+    math::Quaternion pert = math::Quaternion(r, p, y);
+    pose.rot *= pert;
   }
 }
 
 void ROSLogicalCameraPlugin::AddModelToMsg(
-  const std::string & modelType, const ignition::math::Pose3d & modelPose,
+  const std::string & modelType, const math::Pose & modelPose,
   osrf_gear::LogicalCameraImage & imageMsg)
 {
   osrf_gear::Model modelMsg;
-  modelMsg.pose.position.x = modelPose.Pos().X();
-  modelMsg.pose.position.y = modelPose.Pos().Y();
-  modelMsg.pose.position.z = modelPose.Pos().Z();
+  modelMsg.pose.position.x = modelPose.pos.x;
+  modelMsg.pose.position.y = modelPose.pos.y;
+  modelMsg.pose.position.z = modelPose.pos.z;
 
-  modelMsg.pose.orientation.x = modelPose.Rot().X();
-  modelMsg.pose.orientation.y = modelPose.Rot().Y();
-  modelMsg.pose.orientation.z = modelPose.Rot().Z();
-  modelMsg.pose.orientation.w = modelPose.Rot().W();
+  modelMsg.pose.orientation.x = modelPose.rot.x;
+  modelMsg.pose.orientation.y = modelPose.rot.y;
+  modelMsg.pose.orientation.z = modelPose.rot.z;
+  modelMsg.pose.orientation.w = modelPose.rot.w;
   modelMsg.type = modelType;
   imageMsg.models.push_back(modelMsg);
 }
 
 void ROSLogicalCameraPlugin::PublishTF(
-  const ignition::math::Pose3d & pose, const std::string & parentFrame, const std::string & frame)
+  const math::Pose & pose, const std::string & parentFrame, const std::string & frame)
 {
   ros::Time currentTime = ros::Time::now();
 
-  tf::Quaternion qt(pose.Rot().X(), pose.Rot().Y(), pose.Rot().Z(), pose.Rot().W());
-  tf::Vector3 vt(pose.Pos().X(), pose.Pos().Y(), pose.Pos().Z());
+  tf::Quaternion qt(pose.rot.x, pose.rot.y, pose.rot.z, pose.rot.w);
+  tf::Vector3 vt(pose.pos.x, pose.pos.y, pose.pos.z);
 
   tf::Transform transform (qt, vt);
   transformBroadcaster->sendTransform(tf::StampedTransform(transform, currentTime, parentFrame, frame));
 
-}
-
-/////////////////////////////////////////////////
-void ROSLogicalCameraPlugin::OnActivationMsg(ConstGzStringPtr &_msg)
-{
-  if (_msg->data() == "activate")
-  {
-    this->publishing = true;
-  }
-  else if (_msg->data() == "deactivate")
-  {
-    this->publishing = false;
-  }
-  else
-  {
-    gzerr << "Unknown activation command [" << _msg->data() << "]" << std::endl;
-  }
 }

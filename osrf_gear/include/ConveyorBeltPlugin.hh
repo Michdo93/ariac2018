@@ -20,7 +20,7 @@
 
 #include <gazebo/common/Event.hh>
 #include <gazebo/common/Plugin.hh>
-#include <ignition/math/Angle.hh>
+#include <gazebo/math/Angle.hh>
 #include <gazebo/physics/Joint.hh>
 #include <gazebo/physics/Link.hh>
 #include <gazebo/physics/Model.hh>
@@ -131,10 +131,6 @@ namespace gazebo
     /// \brief Callback that receives the world update event
     protected: void OnUpdate();
 
-    /// \brief Get if the belt is enabled.
-    /// \return True if enabled.
-    protected: bool IsEnabled() const;
-
     /// \brief Get the power of the conveyor belt.
     /// \return Power of the belt as a percentage (0-100).
     protected: double Power() const;
@@ -143,22 +139,12 @@ namespace gazebo
     /// \param[in] _power Power of the belt as a percentage (0-100).
     protected: void SetPower(const double _power);
 
-    /// \brief Overwrite this method for sending periodic updates with the
-    /// conveyor state.
-    private: virtual void Publish() const;
-
-    /// \brief Call back for enable/disable messaged.
-    protected: void OnEnabled(ConstGzStringPtr &_msg);
-
     /// \brief Belt velocity (m/s).
     protected: double beltVelocity = 0.0;
 
     /// \brief Belt power expressed as a percentage of the internal maximum
     /// speed.
     protected: double beltPower = 0.0;
-
-    /// \brief If true, power commands are processed, otherwise the belt won't move.
-    protected: bool enabled = true;
 
     /// \brief Pointer to the update event connection.
     private: event::ConnectionPtr updateConnection;
@@ -171,7 +157,7 @@ namespace gazebo
 
     /// \brief When the joint reaches this point, it will go back to its initial
     /// position.
-    private: ignition::math::Angle limit;
+    private: math::Angle limit;
 
     /// \brief Maximum linear velocity of the belt.
     private: const double kMaxBeltLinVel = 0.2;
@@ -181,9 +167,6 @@ namespace gazebo
 
     /// \brief Gazebo publisher for modifying the rate of populating the belt.
     public: transport::PublisherPtr populationRateModifierPub;
-
-    /// \brief Gazebo subscriber for modifying the enabled state of the belt.
-    public: transport::SubscriberPtr enabledSub;
   };
 }
 #endif

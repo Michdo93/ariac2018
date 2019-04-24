@@ -4,5 +4,5 @@
 # ID of the order
 string order_id
 
-# Collection of shipments
-Shipment[] shipments
+# Collection of kits
+Kit[] kits
