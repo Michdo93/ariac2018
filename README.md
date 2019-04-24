@@ -1,4 +1,4 @@
-# Gazebo Environment for Agile Robotics (GEAR)
+# Gazebo Environment for Agile Robotics (GEAR) Gazebo9
 
 GEAR is the software used by teams participating in the Agile Robotics for
 Industrial Automation Competition (ARIAC) hosted by the National Institute
