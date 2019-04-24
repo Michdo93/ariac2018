@@ -33,7 +33,8 @@ GZ_REGISTER_MODEL_PLUGIN(ConveyorBeltPlugin)
 /////////////////////////////////////////////////
 ConveyorBeltPlugin::~ConveyorBeltPlugin()
 {
-  event::Events::DisconnectWorldUpdateBegin(this->updateConnection);
+  //event::Events::DisconnectWorldUpdateBegin(this->updateConnection);
+  updateConnection->~Connection();
 }
 
 /////////////////////////////////////////////////
@@ -66,7 +67,7 @@ void ConveyorBeltPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
 
   auto worldPtr = gazebo::physics::get_world();
   this->link = boost::static_pointer_cast<physics::Link>(
-    worldPtr->GetEntity(linkName));
+    worldPtr->EntityByName(linkName));
   if (!this->link)
   {
     gzerr << "Link not found" << std::endl;
@@ -74,7 +75,7 @@ void ConveyorBeltPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   }
 
   // Set the point where the link will be moved to its starting pose.
-  this->limit = this->joint->GetUpperLimit(0) - 0.6;
+  this->limit = this->joint->UpperLimit(0) - 0.6;
 
   // Initialize Gazebo transport
   this->gzNode = transport::NodePtr(new transport::Node());
@@ -88,6 +89,15 @@ void ConveyorBeltPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   this->populationRateModifierPub =
     this->gzNode->Advertise<msgs::GzString>(populationRateModifierTopic);
 
+  // Subscriber for the belt's activation topic.
+  if (_sdf->HasElement("enable_topic"))
+  {
+    std::string enableTopic = _sdf->Get<std::string>("enable_topic");
+    this->enabledSub =
+      this->gzNode->Subscribe(enableTopic, &ConveyorBeltPlugin::OnEnabled, this);
+    this->enabled = false;
+  }
+
   // Listen to the update event that is broadcasted every simulation iteration.
   this->updateConnection = event::Events::ConnectWorldUpdateBegin(
     std::bind(&ConveyorBeltPlugin::OnUpdate, this));
@@ -99,7 +109,7 @@ void ConveyorBeltPlugin::OnUpdate()
   this->joint->SetVelocity(0, this->beltVelocity);
 
   // Reset the belt.
-  if (this->joint->GetAngle(0) >= this->limit)
+  if (this->joint->Position(0) >= this->limit.Radian())
   {
     // Warning: Megahack!!
     // We should use "this->joint->SetPosition(0, 0)" here but I found that
@@ -107,10 +117,18 @@ void ConveyorBeltPlugin::OnUpdate()
     // found an incorrect value in childLinkPose within
     // Joint::SetPositionMaximal(). This workaround makes sure that the right
     // numbers are always used in our scenario.
-    const math::Pose childLinkPose(1.20997, 2.5998, 0.8126, 0, 0, -1.57);
-    const math::Pose newChildLinkPose(1.20997, 2.98, 0.8126, 0, 0, -1.57);
+    const ignition::math::Pose3d childLinkPose(1.20997, 2.5998, 0.8126, 0, 0, -1.57);
+    const ignition::math::Pose3d newChildLinkPose(1.20997, 2.98, 0.8126, 0, 0, -1.57);
     this->link->MoveFrame(childLinkPose, newChildLinkPose);
   }
+
+  this->Publish();
+}
+
+/////////////////////////////////////////////////
+bool ConveyorBeltPlugin::IsEnabled() const
+{
+  return this->enabled;
 }
 
 /////////////////////////////////////////////////
@@ -145,4 +163,28 @@ void ConveyorBeltPlugin::SetPower(const double _power)
   // Convert the power (percentage) to a velocity.
   this->beltVelocity = this->kMaxBeltLinVel * this->beltPower / 100.0;
   gzdbg << "Received power of: " << _power << ", setting velocity to: " << this->beltVelocity << std::endl;
+}
+
+/////////////////////////////////////////////////
+void ConveyorBeltPlugin::OnEnabled(ConstGzStringPtr &_msg)
+{
+  gzdbg << "Received enable request: " << _msg->data() << std::endl;
+
+  if (_msg->data() == "enabled")
+  {
+    this->enabled = true;
+    this->SetPower(0);
+  } else if (_msg->data() == "disabled")
+  {
+    this->enabled = false;
+    this->SetPower(0);
+  } else
+  {
+    gzerr << "Unknown activation command [" << _msg->data() << "]" << std::endl;
+  }
+}
+
+/////////////////////////////////////////////////
+void ConveyorBeltPlugin::Publish() const
+{
 }
