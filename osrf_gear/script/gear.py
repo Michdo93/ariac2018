@@ -21,67 +21,131 @@ from __future__ import print_function
 import argparse
 import math
 import os
+import random
 import subprocess
 import sys
-import rospy
-import rospkg
+
 import em
+import rospkg
 import yaml
 
-
 rospack = rospkg.RosPack()
-#this_dir = os.path.abspath(os.path.dirname(__file__))
-this_dir = rospack.get_path('osrf_gear')
-
-"""
+world_dir = os.path.join(rospack.get_path('osrf_gear'), 'worlds')
+launch_dir = os.path.join(rospack.get_path('osrf_gear'), 'launch')
 template_files = [
-    os.path.join(this_dir, '..', '..', 'share', 'osrf_gear', 'worlds', 'gear.world.template'),
-    os.path.join(this_dir, '..', '..', 'share', 'osrf_gear', 'launch', 'gear.launch.template'),
-    os.path.join(this_dir, '..', '..', 'share', 'osrf_gear', 'launch', 'gear.urdf.xacro.template'),
-]
-"""
-template_files = [
-    os.path.join(this_dir, 'worlds', 'gear.world.template'),
-    os.path.join(this_dir, 'launch', 'gear.launch.template'),
-    os.path.join(this_dir, 'launch', 'gear.urdf.xacro.template'),
+    os.path.join(world_dir, 'gear.world.template'),
+    os.path.join(launch_dir, 'gear.launch.template'),
+    os.path.join(launch_dir, 'gear.urdf.xacro.template'),
 ]
 arm_configs = {
-    'ur10': {
+    'iiwa14': {
+        'pose': {
+            'xyz': [-0.05, 1.0, 0.6],
+            'rpy': [0.0, 0.0, 0.0]
+        },
+        'conveyor_offset': [-0.6, 0, 0.17],
         'default_initial_joint_states': {
+            'iiwa_joint_1': 0,
+            'iiwa_joint_2': 0,
+            'iiwa_joint_3': 0,
+            'iiwa_joint_4': 0,
+            'iiwa_joint_5': 0,
+            'iiwa_joint_6': 0,
+            'iiwa_joint_7': 0,
             'linear_arm_actuator_joint': 0,
+        },
+    },
+    'ur10': {
+        'pose': {
+            'xyz': [0.3, 1.0, 0.7],
+            'rpy': [0.0, 0.0, 0.0]
+        },
+        'conveyor_offset': [-0.3, 0, 0.17],
+        'default_initial_joint_states': {
+            'elbow_joint': 2.14,
+            'linear_arm_actuator_joint': 0,
+            'shoulder_lift_joint': -2.0,
             'shoulder_pan_joint': 3.14,
-            'shoulder_lift_joint': -1.13,
-            'elbow_joint': 1.51,
-            'wrist_1_joint': 3.77,
+            'wrist_1_joint': 3.27,
             'wrist_2_joint': -1.51,
             'wrist_3_joint': 0,
         }
     },
 }
+default_arm_dict = {
+    'type': 'iiwa14'
+}
+possible_products = [
+    'disk_part',
+    'gasket_part',
+    'gear_part',
+    'piston_rod_part',
+    'pulley_part',
+]
 sensor_configs = {
     'break_beam': None,
+    'camera': None,
     'proximity_sensor': None,
     'logical_camera': None,
     'laser_profiler': None,
+    'depth_camera': None,
+    'quality_control': None,
 }
+default_sensors = {
+    'congestion_sensor': {
+        'type': 'break_beam',
+        'pose': {
+            'xyz': [0.66, -3.05, 0.45],
+            'rpy': [0.0, 0.0, 0.0]
+        }
+    },
+    'quality_control_sensor_1': {
+        'type': 'quality_control',
+        'pose': {
+            'xyz': [1.15, 1.1, 1.2],
+            'rpy': [-1.5707, 1.5707, -3.1416]
+        }
+    },
+    'quality_control_sensor_2': {
+        'type': 'quality_control',
+        'pose': {
+            'xyz': [1.15, -0.7, 1.2],
+            'rpy': [-1.5707, 1.5707, -3.1416]
+        }
+    },
+}
+default_belt_models = {
+    'shipping_box': {
+        12.0: {
+            'pose': {
+                'xyz': [0.0, 0.0, 0.2],
+                'rpy': [0.0, 0.0, 1.5708]
+            }
+        }
+    },
+}
+n_bins = 5
+bin1_x = -0.775
+bin1_y = -1.3
+binN_x = -0.775
+binN_y = bin1_y + n_bins * 0.81
+bin_width = 0.35
+bin_depth = 0.25
+bin_height = 0.75
+bin_angle = -0.19
 default_bin_origins = {
-    'bin1': [-1.0, -1.33, 0],
-    'bin2': [-1.0, -0.535, 0],
-    'bin3': [-1.0, 0.23, 0],
-    'bin4': [-1.0, 0.995, 0],
-    'bin5': [-0.3, -1.33, 0],
-    'bin6': [-0.3, -0.535, 0],
-    'bin7': [-0.3, 0.23, 0],
-    'bin8': [-0.3, 0.995, 0],
-}
-bin_width = 0.6
-bin_height = 0.72
+    'bin{0}'.format(n): [
+        bin1_x + (binN_x - bin1_x) / n_bins * n,
+        bin1_y + (binN_y - bin1_y) / n_bins * n,
+        bin_height] for n in range(1, n_bins + 1)}
+
 configurable_options = {
-    'insert_agvs': True,
+    'insert_shipping_boxes': True,
     'insert_models_over_bins': False,
+    'start_box_at_belt_center': False,
     'disable_shadows': False,
-    'fill_demo_tray': False,
-    'belt_population_cycles': 1,
+    'fill_demo_shipment': False,
+    'belt_population_cycles': 5,
     'gazebo_state_logging': False,
     'spawn_extra_models': False,
     'unthrottled_physics_update': False,
@@ -89,9 +153,47 @@ configurable_options = {
         'belt_model_type1': 'part1',
         'belt_model_type2': 'part2',
     },
+    'visualize_sensor_views': False,
+    'visualize_drop_regions': False,
 }
 default_time_limit = 500  # seconds
-global_model_count = {}  # the global count of how many times a model type has been created
+max_count_per_model = 30  # limit on the number of instances of each model type
+
+def initialize_model_id_mappings(random_seed=None):
+    global global_model_count, model_id_mappings
+    global_model_count = {}  # global count of how many times a model type has been created
+
+    randomize = False
+    if random_seed is not None:
+        randomize = True
+        random.seed(random_seed)
+
+    # Initialize the mapping between model index and ID that will exist for each model type
+    model_id_mappings = {}
+
+    # Initialize the list of random IDs that will be used in the mappings
+    # The IDs will be unique across different model types
+    max_model_id = max_count_per_model * len(possible_products)  # can be larger for more spread
+    random_ids = random.sample(range(0, max_model_id), max_model_id)
+    for model_type in possible_products:
+        if not randomize:
+            # Just use ordinary mapping
+            model_id_mappings[model_type] = list(range(1, max_count_per_model + 1))
+        else:
+            # Use random IDs for the mapping
+            model_id_mappings[model_type] = random_ids[:max_count_per_model]
+            del random_ids[:max_count_per_model]
+
+
+
+# Helper for converting strings to booleans; copied from https://stackoverflow.com/a/43357954
+def str2bool(v):
+    if v.lower() in ('yes', 'true', 't', 'y', '1'):
+        return True
+    elif v.lower() in ('no', 'false', 'f', 'n', '0'):
+        return False
+    else:
+        raise argparse.ArgumentTypeError('Boolean value expected.')
 
 
 def prepare_arguments(parser):
@@ -106,9 +208,17 @@ def prepare_arguments(parser):
         help='if true the competition mode environment variable will not be set (default false)')
     add('--no-gui', action='store_true', default=False,
         help="don't run the gazebo client gui")
+    add('-l', '--state-logging', action='store', type=str2bool, nargs='?',
+        help='generate gazebo state logs (will override config file option)')
+    add('--log-to-file', action='store_true', default=False,
+        help='direct the output of the gazebo ros node to log file instead of the console')
+    add('--visualize-sensor-views', action='store_true', default=False,
+        help='visualize the views of sensors in gazebo')
+    add('--fill-demo-shipment', action='store_true', default=False,
+        help='fill the first shippping box with the requested shipment on competiton start')
     mex_group = parser.add_mutually_exclusive_group(required=False)
     add = mex_group.add_argument
-    add('config', nargs="?", metavar="CONFIG",
+    add('config', nargs='?', metavar='CONFIG',
         help='yaml string that is the configuration')
     add('-f', '--file', nargs='+', help='list of paths to yaml files that contain the '
         'configuration (contents will be concatenated)')
@@ -135,9 +245,10 @@ def expand_yaml_substitutions(yaml_dict):
 
 
 class ArmInfo:
-    def __init__(self, arm_type, initial_joint_states):
+    def __init__(self, arm_type, initial_joint_states, pose):
         self.type = arm_type
         self.initial_joint_states = initial_joint_states
+        self.pose = pose
 
 
 class ModelInfo:
@@ -161,10 +272,12 @@ class PoseInfo:
 
 
 class DropRegionInfo:
-    def __init__(self, drop_region_min, drop_region_max, destination, model_type):
+    def __init__(self, name, drop_region_min, drop_region_max, destination, frame, model_type):
+        self.name = name
         self.min = [str(f) for f in drop_region_min]
         self.max = [str(f) for f in drop_region_max]
         self.destination = destination
+        self.frame = frame
         self.type = model_type
 
 
@@ -195,9 +308,24 @@ def model_count_post_increment(model_type):
     try:
         count = global_model_count[model_type]
     except KeyError:
-        count = 1
+        count = 0
     global_model_count[model_type] = count + 1
     return count
+
+
+def get_next_model_id(model_type):
+    return model_id_mappings[model_type][model_count_post_increment(model_type)]
+
+
+def create_pose_info(pose_dict, offset=None):
+    xyz = get_field_with_default(pose_dict, 'xyz', [0, 0, 0])
+    rpy = get_field_with_default(pose_dict, 'rpy', [0, 0, 0])
+    for key in pose_dict:
+        if key not in ['xyz', 'rpy']:
+            print("Warning: ignoring unknown entry in 'pose': " + key, file=sys.stderr)
+    if offset is not None:
+        xyz = [sum(i) for i in zip(xyz, offset)]
+    return PoseInfo(xyz, rpy)
 
 
 def create_arm_info(arm_dict):
@@ -212,19 +340,12 @@ def create_arm_info(arm_dict):
                 "Warning: ignoring unknown entry in '{0}': {1}"
                 .format('arm', key), file=sys.stderr)
     initial_joint_states = arm_configs[arm_type]['default_initial_joint_states']
-    return ArmInfo(arm_type, initial_joint_states)
+    pose = create_pose_info(arm_configs[arm_type]['pose'])
+    conveyor_offset = arm_configs[arm_type]['conveyor_offset']
+    return ArmInfo(arm_type, initial_joint_states, pose), conveyor_offset
 
 
-def create_pose_info(pose_dict):
-    xyz = get_field_with_default(pose_dict, 'xyz', [0, 0, 0])
-    rpy = get_field_with_default(pose_dict, 'rpy', [0, 0, 0])
-    for key in pose_dict:
-        if key not in ['xyz', 'rpy']:
-            print("Warning: ignoring unknown entry in 'pose': " + key, file=sys.stderr)
-    return PoseInfo(xyz, rpy)
-
-
-def create_sensor_info(name, sensor_data):
+def create_sensor_info(name, sensor_data, allow_protected_sensors=False, offset=None):
     sensor_type = get_required_field(name, sensor_data, 'type')
     pose_dict = get_required_field(name, sensor_data, 'pose')
     for key in sensor_data:
@@ -232,16 +353,20 @@ def create_sensor_info(name, sensor_data):
             print("Warning: ignoring unknown entry in '{0}': {1}"
                   .format(name, key), file=sys.stderr)
     if sensor_type not in sensor_configs:
-        print("Error: given sensor type '{0}' is not one of the known sensor types: {1}"
-              .format(sensor_type, sensor_configs.keys()), file=sys.stderr)
-    pose_info = create_pose_info(pose_dict)
+        if not allow_protected_sensors:
+            print("Error: given sensor type '{0}' is not one of the known sensor types: {1}"
+                  .format(sensor_type, sensor_configs.keys()), file=sys.stderr)
+            sys.exit(1)
+    pose_info = create_pose_info(pose_dict, offset=offset)
     return SensorInfo(name, sensor_type, pose_info)
 
 
-def create_sensor_infos(sensors_dict):
+def create_sensor_infos(sensors_dict, allow_protected_sensors=False, offset=None):
     sensor_infos = {}
     for name, sensor_data in sensors_dict.items():
-        sensor_infos[name] = create_sensor_info(name, sensor_data)
+        sensor_infos[name] = create_sensor_info(
+            name, sensor_data,
+            allow_protected_sensors=allow_protected_sensors, offset=offset)
     return sensor_infos
 
 
@@ -268,7 +393,7 @@ def create_models_to_spawn_infos(models_to_spawn_dict):
             # assign each model a unique name because gazebo can't do this
             # if the models all spawn at the same time
             scoped_model_name = reference_frame.replace('::', '|') + '|' + \
-                model_info.type + '_' + str(model_count_post_increment(model_info.type))
+                model_info.type + '_' + str(get_next_model_id(model_info.type))
             models_to_spawn_infos[scoped_model_name] = model_info
     return models_to_spawn_infos
 
@@ -278,9 +403,9 @@ def create_models_over_bins_infos(models_over_bins_dict):
     for bin_name, bin_dict in models_over_bins_dict.items():
         if bin_name in default_bin_origins:
             offset_xyz = [
-                default_bin_origins[bin_name][0] - bin_width / 2,
+                default_bin_origins[bin_name][0] - bin_depth / 2,
                 default_bin_origins[bin_name][1] - bin_width / 2,
-                bin_height + 0.03]
+                bin_height + 0.08]
             # Allow the origin of the bin to be over-written
             if 'xyz' in bin_dict:
                 offset_xyz = bin_dict['xyz']
@@ -297,6 +422,7 @@ def create_models_over_bins_infos(models_over_bins_dict):
             xyz_end = get_required_field(
                 model_type, model_to_spawn_dict, 'xyz_end')
             rpy = get_required_field(model_type, model_to_spawn_dict, 'rpy')
+            rpy[1] = -bin_angle
             num_models_x = get_required_field(
                 model_type, model_to_spawn_dict, 'num_models_x')
             num_models_y = get_required_field(
@@ -308,31 +434,32 @@ def create_models_over_bins_infos(models_over_bins_dict):
             # Create a grid of models
             for idx_x in range(num_models_x):
                 for idx_y in range(num_models_y):
+                    model_x_offset = xyz_start[0] + idx_x * step_size[0]
                     xyz = [
-                        offset_xyz[0] + xyz_start[0] + idx_x * step_size[0],
+                        offset_xyz[0] + model_x_offset,
                         offset_xyz[1] + xyz_start[1] + idx_y * step_size[1],
-                        offset_xyz[2] + xyz_start[2]]
+                        offset_xyz[2] + xyz_start[2] + model_x_offset * math.tan(bin_angle)]
                     model_to_spawn_data['pose'] = {'xyz': xyz, 'rpy': rpy}
                     model_info = create_model_info(model_type, model_to_spawn_data)
                     # assign each model a unique name because gazebo can't do this
                     # if the models all spawn at the same time
                     scoped_model_name = bin_name + '|' + \
-                        model_info.type + '_' + str(model_count_post_increment(model_type))
+                        model_info.type + '_' + str(get_next_model_id(model_type))
                     model_info.bin = bin_name
                     models_to_spawn_infos[scoped_model_name] = model_info
     return models_to_spawn_infos
 
 
-def create_belt_part_infos(belt_parts_dict):
-    belt_part_infos = {}
-    for obj_type, spawn_times in belt_parts_dict.items():
-        for spawn_time, belt_part_dict in spawn_times.items():
+def create_belt_model_infos(belt_models_dict):
+    belt_model_infos = {}
+    for obj_type, spawn_times in belt_models_dict.items():
+        for spawn_time, belt_model_dict in spawn_times.items():
             obj_type = replace_type_aliases(obj_type)
-            if obj_type not in belt_part_infos:
-                belt_part_infos[obj_type] = {}
-            belt_part_dict['type'] = obj_type
-            belt_part_infos[obj_type][spawn_time] = create_model_info('belt_part', belt_part_dict)
-    return belt_part_infos
+            if obj_type not in belt_model_infos:
+                belt_model_infos[obj_type] = {}
+            belt_model_dict['type'] = obj_type
+            belt_model_infos[obj_type][spawn_time] = create_model_info('belt_model', belt_model_dict)
+    return belt_model_infos
 
 
 def create_drops_info(drops_dict):
@@ -340,33 +467,37 @@ def create_drops_info(drops_dict):
     drop_region_infos = []
     drop_regions_dict = get_required_field('drops', drops_dict, 'drop_regions')
     for drop_name, drop_region_dict in drop_regions_dict.items():
+        frame = get_field_with_default(drop_region_dict, 'frame', 'world')
         drop_region_min = get_required_field('drop_region', drop_region_dict, 'min')
         drop_region_min_xyz = get_required_field('min', drop_region_min, 'xyz')
         drop_region_max = get_required_field('drop_region', drop_region_dict, 'max')
         drop_region_max_xyz = get_required_field('max', drop_region_max, 'xyz')
         destination_info = get_required_field('drop_region', drop_region_dict, 'destination')
         destination = create_pose_info(destination_info)
-        part_type = get_required_field('drop_region', drop_region_dict, 'part_type_to_drop')
-        part_type = replace_type_aliases(part_type)
+        product_type = get_required_field('drop_region', drop_region_dict, 'product_type_to_drop')
+        product_type = replace_type_aliases(product_type)
         drop_region_infos.append(
-            DropRegionInfo(drop_region_min_xyz, drop_region_max_xyz, destination, part_type))
+            DropRegionInfo(
+                drop_name, drop_region_min_xyz, drop_region_max_xyz,
+                destination, frame, product_type))
     drops_info['drop_regions'] = drop_region_infos
     return drops_info
 
 
 def create_order_info(name, order_dict):
-    kit_count = get_field_with_default(order_dict, 'kit_count', 1)
+    shipment_count = get_field_with_default(order_dict, 'shipment_count', 1)
     announcement_condition = get_required_field(name, order_dict, 'announcement_condition')
-    announcement_condition_value = get_required_field(name, order_dict, 'announcement_condition_value')
-    parts_dict = get_required_field(name, order_dict, 'parts')
-    parts = []
-    for part_name, part_dict in parts_dict.items():
-        parts.append(create_model_info(part_name, part_dict))
+    announcement_condition_value = get_required_field(
+        name, order_dict, 'announcement_condition_value')
+    products_dict = get_required_field(name, order_dict, 'products')
+    products = []
+    for product_name, product_dict in products_dict.items():
+        products.append(create_model_info(product_name, product_dict))
     return {
         'announcement_condition': announcement_condition,
         'announcement_condition_value': announcement_condition_value,
-        'parts': parts,
-        'kit_count': kit_count,
+        'products': products,
+        'shipment_count': shipment_count,
     }
 
 
@@ -377,38 +508,37 @@ def create_order_infos(orders_dict):
     return order_infos
 
 
-def create_faulty_parts_info(faulty_parts_dict):
-    faulty_part_infos = {}
-    for part_name in faulty_parts_dict:
-        faulty_part_infos[part_name] = part_name  # no other info for now
-    return faulty_part_infos
+def create_faulty_products_info(faulty_products_dict):
+    faulty_product_infos = {}
+    for product_name in faulty_products_dict:
+        faulty_product_infos[product_name] = product_name  # no other info for now
+    return faulty_product_infos
 
 
 def create_bin_infos():
     bin_infos = {}
     for bin_name, xyz in default_bin_origins.items():
-        bin_infos[bin_name] = PoseInfo(xyz, [0, 0, 1.5708])
+        bin_infos[bin_name] = PoseInfo(xyz, [0, bin_angle, 3.14159])
     return bin_infos
 
 
-def create_material_location_info(belt_parts, models_over_bins):
-    # Specify where trays can be found
-    material_locations = {'tray': set(['agv1_load_point', 'agv2_load_point'])}
+def create_material_location_info(belt_models, models_over_bins):
+    material_locations = {}
 
-    # Specify that belt parts can be found on the conveyor belt
-    for _, spawn_times in belt_parts.items():
-        for spawn_time, part in spawn_times.items():
-            if part.type in material_locations:
-                material_locations[part.type].update(['belt'])
+    # Specify that belt products can be found on the conveyor belt
+    for _, spawn_times in belt_models.items():
+        for spawn_time, product in spawn_times.items():
+            if product.type in material_locations:
+                material_locations[product.type].update(['belt'])
             else:
-                material_locations[part.type] = set(['belt'])
+                material_locations[product.type] = {'belt'}
 
-    # Specify in which bin the different bin parts can be found
-    for part_name, part in models_over_bins.items():
-        if part.type in material_locations:
-            material_locations[part.type].update([part.bin])
+    # Specify in which bin the different bin products can be found
+    for product_name, product in models_over_bins.items():
+        if product.type in material_locations:
+            material_locations[product.type].update([product.bin])
         else:
-            material_locations[part.type] = set([part.bin])
+            material_locations[product.type] = {product.bin}
 
     return material_locations
 
@@ -420,42 +550,55 @@ def create_options_info(options_dict):
     return options
 
 
-def prepare_template_data(config_dict):
+def prepare_template_data(config_dict, args):
+    arm_info, conveyor_offset = create_arm_info(config_dict.pop('arm_type'))
     template_data = {
-        'arm': None,
-        'sensors': {},
+        'arm': arm_info,
+        'conveyor_offset': conveyor_offset,
+        'sensors': create_sensor_infos(default_sensors, allow_protected_sensors=True, offset=conveyor_offset),
         'models_to_insert': {},
         'models_to_spawn': {},
-        'belt_parts': {},
-        'faulty_parts': {},
+        'belt_models': create_belt_model_infos(default_belt_models),
+        'faulty_products': {},
         'drops': {},
         'orders': {},
         'options': {},
         'time_limit': default_time_limit,
         'bin_height': bin_height,
+        'world_dir': world_dir,
+        'joint_limited_ur10': config_dict.pop('joint_limited_ur10', False),
+        'sensor_blackout': {},
     }
     # Process the options first as they may affect the processing of the rest
     options_dict = get_field_with_default(config_dict, 'options', {})
     template_data['options'].update(create_options_info(options_dict))
+    if args.state_logging is not None:
+        template_data['options']['gazebo_state_logging'] = args.state_logging
+    if args.fill_demo_shipment:
+        template_data['options']['fill_demo_shipment'] = True
+    if args.visualize_sensor_views:
+        template_data['options']['visualize_sensor_views'] = True
 
     models_over_bins = {}
     for key, value in config_dict.items():
         if key == 'arm':
-            template_data['arm'] = create_arm_info(value)
+            print("Warning: ignoring 'arm' entry (iiwa14 is always used).", file=sys.stderr)
         elif key == 'sensors':
             template_data['sensors'].update(
                 create_sensor_infos(value))
         elif key == 'models_over_bins':
             models_over_bins = create_models_over_bins_infos(value)
             template_data['models_to_insert'].update(models_over_bins)
-        elif key == 'belt_parts':
-            template_data['belt_parts'].update(create_belt_part_infos(value))
+        elif key == 'belt_models':
+            template_data['belt_models'].update(create_belt_model_infos(value))
         elif key == 'drops':
             template_data['drops'].update(create_drops_info(value))
-        elif key == 'faulty_parts':
-            template_data['faulty_parts'].update(create_faulty_parts_info(value))
+        elif key == 'faulty_products':
+            template_data['faulty_products'].update(create_faulty_products_info(value))
         elif key == 'orders':
             template_data['orders'].update(create_order_infos(value))
+        elif key == 'sensor_blackout':
+            template_data['sensor_blackout'].update(value)
         elif key == 'options':
             pass
         elif key == 'models_to_spawn':
@@ -468,9 +611,10 @@ def prepare_template_data(config_dict):
             sys.exit(1)
     template_data['bins'] = create_bin_infos()
     template_data['material_locations'] = create_material_location_info(
-        template_data['belt_parts'] or {},
+        template_data['belt_models'] or {},
         models_over_bins,
     )
+    template_data['possible_products'] = possible_products
     return template_data
 
 
@@ -498,11 +642,16 @@ def main(sysargv=None):
     expanded_dict_config = expand_yaml_substitutions(dict_config)
     if args.verbose:
         print(yaml.dump({'Using configuration': expanded_dict_config}))
-    template_data = prepare_template_data(expanded_dict_config)
+
+    random_seed = expanded_dict_config.pop('random_seed', None)
+    initialize_model_id_mappings(random_seed)
+
+    expanded_dict_config['arm_type'] = default_arm_dict
+    template_data = prepare_template_data(expanded_dict_config, args)
     files = generate_files(template_data)
     if not args.dry_run and not os.path.isdir(args.output):
         if os.path.exists(args.output) and not os.path.isdir(args.output):
-            print("Error, given output directory exists but is not a directory.", file=sys.stderr)
+            print('Error, given output directory exists but is not a directory.', file=sys.stderr)
             sys.exit(1)
         print('creating directory: ' + args.output)
         os.makedirs(args.output)
@@ -524,6 +673,8 @@ def main(sysargv=None):
         'world_path:=' + os.path.join(args.output, 'gear.world'),
         'gear_urdf_xacro:=' + os.path.join(args.output, 'gear.urdf.xacro'),
     ]
+    if args.log_to_file:
+        cmd.append('gazebo_ros_output:=log')
     if args.verbose:
         cmd += ['verbose:=true']
     if args.no_gui:
@@ -532,7 +683,7 @@ def main(sysargv=None):
     if not args.development_mode:
         os.environ['ARIAC_COMPETITION'] = '1'
 
-    print("Running command: " + ' '.join(cmd))
+    print('Running command: ' + ' '.join(cmd))
     if not args.dry_run:
         try:
             p = subprocess.Popen(cmd)
@@ -547,7 +698,7 @@ def main(sysargv=None):
 if __name__ == '__main__':
     # Filter out any special ROS remapping arguments.
     # This is necessary if the script is being run from a ROS launch file.
-
+    import rospy
     filtered_argv = rospy.myargv(sys.argv)
 
     sys.exit(main(filtered_argv[1:]))
