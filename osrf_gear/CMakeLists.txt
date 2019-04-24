@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 2.8.3)
 project(osrf_gear)
 
+# This package was developed with gazebo7, but now uses gazebo8.
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated-declarations")
+
 if(NOT WIN32)
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -Wall -Wextra")
 endif()
@@ -25,27 +28,27 @@ find_package(gazebo REQUIRED)
 add_message_files(DIRECTORY msg
   FILES
   ConveyorBeltState.msg
-  DetectedObject.msg
-  Kit.msg
-  KitObject.msg
-  KitTray.msg
+  DetectedProduct.msg
+  Shipment.msg
+  Product.msg
+  ShippingBox.msg
   LogicalCameraImage.msg
   Model.msg
   Order.msg
   PopulationState.msg
   Proximity.msg
   StorageUnit.msg
-  TrayContents.msg
+  ShippingBoxContents.msg
   VacuumGripperState.msg
 )
 
 add_service_files(DIRECTORY srv
   FILES
-  AGVControl.srv
+  DroneControl.srv
   ConveyorBeltControl.srv
   GetMaterialLocations.srv
   PopulationControl.srv
-  SubmitTray.srv
+  SubmitShipment.srv
   VacuumGripperControl.srv
 )
 
@@ -109,6 +112,42 @@ install(TARGETS ${ros_vacuum_gripper_plugin_name}
   RUNTIME DESTINATION bin)
 
 
+# Create the libSensorBlackoutPlugin.so library.
+set(sensor_blackout_plugin_name SensorBlackoutPlugin)
+add_library(${sensor_blackout_plugin_name} src/SensorBlackoutPlugin.cc)
+target_link_libraries(${sensor_blackout_plugin_name}
+  ${GAZEBO_LIBRARIES}
+)
+install(TARGETS ${sensor_blackout_plugin_name}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
+
+# Create the libToggleVisualPlugin.so library.
+set(toggle_visual_plugin_name ToggleVisualPlugin)
+add_library(${toggle_visual_plugin_name} src/ToggleVisualPlugin.cc)
+target_link_libraries(${toggle_visual_plugin_name}
+  ${GAZEBO_LIBRARIES}
+)
+install(TARGETS ${toggle_visual_plugin_name}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
+# Create the libLogPlaybackPlugin.so library.
+set(logplayback_plugin_name LogPlaybackPlugin)
+add_library(${logplayback_plugin_name} src/LogPlaybackPlugin.cc)
+target_link_libraries(${logplayback_plugin_name} ${GAZEBO_LIBRARIES})
+install(TARGETS ${logplayback_plugin_name}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
+
 # Create the libSideContactPlugin.so library.
 set(side_contact_plugin_name SideContactPlugin)
 add_library(${side_contact_plugin_name} src/SideContactPlugin.cc)
@@ -151,14 +190,29 @@ install(TARGETS ${ros_conveyor_belt_plugin_name}
   RUNTIME DESTINATION bin
 )
 
-# Create the libROSAGVPlugin.so library.
-set(ros_agv_plugin_name ROSAGVPlugin)
-add_library(${ros_agv_plugin_name} src/ROSAGVPlugin.cc)
-target_link_libraries(${ros_agv_plugin_name} ${GAZEBO_LIBRARIES})
-add_dependencies(${ros_agv_plugin_name}
+# Create the libConveyorCongestionPlugin.so library.
+set(conveyor_congestion_plugin ConveyorCongestionPlugin)
+add_library(${conveyor_congestion_plugin} src/ConveyorCongestionPlugin.cc)
+target_link_libraries(${conveyor_congestion_plugin}
+  ${GAZEBO_LIBRARIES}
+)
+add_dependencies(${conveyor_congestion_plugin}
   ${${PROJECT_NAME}_EXPORTED_TARGETS}
 )
-install(TARGETS ${ros_agv_plugin_name}
+install(TARGETS ${conveyor_congestion_plugin}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
+# Create the libROSDronePlugin.so library.
+set(ros_drone_plugin_name ROSDronePlugin)
+add_library(${ros_drone_plugin_name} src/ROSDronePlugin.cc)
+target_link_libraries(${ros_drone_plugin_name} ${GAZEBO_LIBRARIES})
+add_dependencies(${ros_drone_plugin_name}
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+)
+install(TARGETS ${ros_drone_plugin_name}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
@@ -241,6 +295,23 @@ install(TARGETS ${task_plugin_name}
   RUNTIME DESTINATION bin
 )
 
+# Create the libROSLaserPlugin.so library.
+set(ros_laser_plugin_name ROSLaserPlugin)
+add_library(${ros_laser_plugin_name} src/ROSLaserPlugin.cc)
+target_link_libraries(${ros_laser_plugin_name}
+  ${GAZEBO_LIBRARIES}
+  ${catkin_LIBRARIES}
+  RayPlugin
+)
+add_dependencies(${ros_laser_plugin_name}
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+)
+install(TARGETS ${ros_laser_plugin_name}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
 # Create the libROSLogicalCameraPlugin.so library.
 set(ros_logical_camera_plugin_name ROSLogicalCameraPlugin)
 add_library(${ros_logical_camera_plugin_name} src/ROSLogicalCameraPlugin.cc)
@@ -270,26 +341,26 @@ install(TARGETS ${object_disposal_plugin_name}
   RUNTIME DESTINATION bin
 )
 
-# Create the libROSAriacKitTrayPlugin.so library.
-set(kit_tray_plugin_name ROSAriacKitTrayPlugin)
-add_library(${kit_tray_plugin_name} src/ROSAriacKitTrayPlugin.cc)
-target_link_libraries(${kit_tray_plugin_name}
+# Create the libROSAriacShippingBoxPlugin.so library.
+set(shipping_box_plugin_name ROSAriacShippingBoxPlugin)
+add_library(${shipping_box_plugin_name} src/ROSAriacShippingBoxPlugin.cc)
+target_link_libraries(${shipping_box_plugin_name}
   ${GAZEBO_LIBRARIES}
   ${roscpp_LIBRARIES}
   ${side_contact_plugin_name}
 )
-add_dependencies(${kit_tray_plugin_name}
+add_dependencies(${shipping_box_plugin_name}
   ${${PROJECT_NAME}_EXPORTED_TARGETS}
 )
-install(TARGETS ${kit_tray_plugin_name}
+install(TARGETS ${shipping_box_plugin_name}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
 )
 
-# Create the libAriacKitTray.so library.
-set(target_name AriacKitTray)
-add_library(${target_name} src/AriacKitTray.cpp)
+# Create the libAriacShippingBox.so library.
+set(target_name AriacShippingBox)
+add_library(${target_name} src/AriacShippingBox.cpp)
 target_link_libraries(${target_name}
   ${GAZEBO_LIBRARIES}
   ${roscpp_LIBRARIES}
@@ -309,7 +380,7 @@ add_library(${target_name} src/AriacScorer.cpp)
 target_link_libraries(${target_name}
   ${GAZEBO_LIBRARIES}
   ${roscpp_LIBRARIES}
-  AriacKitTray
+  AriacShippingBox
 )
 add_dependencies(${target_name}
   ${${PROJECT_NAME}_EXPORTED_TARGETS}
