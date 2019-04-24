@@ -168,9 +168,14 @@ void proximity_sensor_callback(const sensor_msgs::Range::ConstPtr & msg) {
   }
 }
 
+bool is_finite_value(float x)    //global function
+{
+    return (std::isfinite(x));
+}
+
 void laser_profiler_callback(const sensor_msgs::LaserScan::ConstPtr & msg) {
   size_t number_of_valid_ranges = std::count_if(
-    msg->ranges.begin(), msg->ranges.end(), std::isfinite<float>);
+    msg->ranges.begin(), msg->ranges.end(), is_finite_value);
   if (number_of_valid_ranges > 0) {
     ROS_INFO_THROTTLE(1, "Laser profiler sees something.");
   }
