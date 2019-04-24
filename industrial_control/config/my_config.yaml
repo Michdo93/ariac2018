@@ -1,0 +1,100 @@
+# In this scenario:
+# - there is one order consisting of two types of parts;
+#                         type 1 in the bins
+#                         type 2 on the conveyor belt
+
+options:
+  insert_models_over_bins: true
+  fill_demo_tray: false
+  belt_population_cycles: 20
+  model_type_aliases:
+    order_part1: piston_rod_part
+    order_part2: gear_part
+    
+
+belt_parts:
+  gear_part:
+    6.0:
+      pose:
+        xyz: [0.0, 0.0, 0.1]
+        rpy: [0, 0, 'pi/2']
+
+orders:
+  order_0:
+    announcement_condition: time
+    announcement_condition_value: 0.0
+    parts:
+      part_0:
+        type: order_part1
+        pose:
+          xyz: [0.74, 0.05, 0]
+          rpy: [0, 0, 0]
+      part_1:
+        type: order_part1
+        pose:
+          xyz: [0.74, -0.03, -0.1]
+          rpy: [0, 0, 0]
+      part_2:
+        type: order_part2
+        pose:
+          xyz: [0.73, -0.17, -0.21]
+          rpy: [0, 0, 0]
+      part_3:
+        type: order_part2
+        pose:
+          xyz: [0.74, -0.14, -0.1]
+          rpy: [0, 0, 0]
+
+models_over_bins:
+  bin7:
+    models:
+       order_part1:
+        xyz_start: [0.1, 0.1, 0.0]
+        xyz_end: [0.5, 0.5, 0.0]
+        rpy: [0, 0, 'pi/4']
+        num_models_x: 3
+        num_models_y: 4
+
+  bin8:
+    models:
+       order_part2:
+        xyz_start: [0.1, 0.1, 0.0]
+        xyz_end: [0.5, 0.5, 0.0]
+        rpy: [0, 0, 0]
+        num_models_x: 3
+        num_models_y: 3
+        
+time_limit: -1
+
+# Competitor trial configuration options
+
+arm:
+  type: ur10
+
+sensors:
+  break_beam:
+    type: break_beam
+    pose:
+      xyz: [1.6, 2.25, 0.91]
+      rpy: [0, 0, 'pi']
+  proximity_sensor:
+    type: proximity_sensor
+    pose:
+      xyz: [0.95, 2.6, 0.916]
+      rpy: [0, 0, 0]
+  logical_camera:
+    type: logical_camera
+    pose:
+      xyz: [-0.66, 0.22, 1.36]
+      rpy: ['pi/2', 1.32, 0]
+  logical_camera_over_agv1:
+    type: logical_camera
+    pose:
+      xyz: [0.3, 3.15, 1.5]
+      rpy: [0, 'pi/2', 0]
+  laser_profiler:
+    type: laser_profiler
+    pose:
+      xyz: [1.21, 4, 1.64]
+      rpy: ['-pi', 'pi/2', 'pi/2']
+

@@ -1,0 +1,6 @@
+<launch>
+    <arg name="config_file" default="$(find industrial_control)/config/my_config.yaml"/>
+    
+    <node pkg="osrf_gear" type="gear.py" name="ariac_node" output="screen" 
+        args="--development-mode -f $(arg config_file)" />
+</launch>
