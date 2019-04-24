@@ -23,15 +23,27 @@ import math
 import os
 import subprocess
 import sys
-
+import rospy
+import rospkg
 import em
 import yaml
 
-this_dir = os.path.abspath(os.path.dirname(__file__))
+
+rospack = rospkg.RosPack()
+#this_dir = os.path.abspath(os.path.dirname(__file__))
+this_dir = rospack.get_path('osrf_gear')
+
+"""
 template_files = [
     os.path.join(this_dir, '..', '..', 'share', 'osrf_gear', 'worlds', 'gear.world.template'),
     os.path.join(this_dir, '..', '..', 'share', 'osrf_gear', 'launch', 'gear.launch.template'),
     os.path.join(this_dir, '..', '..', 'share', 'osrf_gear', 'launch', 'gear.urdf.xacro.template'),
+]
+"""
+template_files = [
+    os.path.join(this_dir, 'worlds', 'gear.world.template'),
+    os.path.join(this_dir, 'launch', 'gear.launch.template'),
+    os.path.join(this_dir, 'launch', 'gear.urdf.xacro.template'),
 ]
 arm_configs = {
     'ur10': {
@@ -535,7 +547,7 @@ def main(sysargv=None):
 if __name__ == '__main__':
     # Filter out any special ROS remapping arguments.
     # This is necessary if the script is being run from a ROS launch file.
-    import rospy
+
     filtered_argv = rospy.myargv(sys.argv)
 
     sys.exit(main(filtered_argv[1:]))
