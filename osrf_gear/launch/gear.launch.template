@@ -11,7 +11,7 @@
   <arg name="limited" default="false"/>
   <arg name="gui" default="true"/>
   <arg name="debug" default="false"/>
-  <arg name="verbose" default="false"/>
+  <arg name="verbose" default="true"/>
   <arg name="world_path" />
   <arg name="gear_urdf_xacro" />
   <arg name="state_log_dir" value="$(env HOME)/.ariac/log/gazebo" />
