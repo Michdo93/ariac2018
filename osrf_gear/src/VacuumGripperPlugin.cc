@@ -59,7 +59,6 @@ namespace gazebo
                 return this->type == _obj.type && \
                   this->dropRegion == _obj.dropRegion && \
                   this->destination == _obj.destination;
-                  this->frame == _obj.frame;
               }
 
               /// \brief Stream insertion operator.
@@ -79,13 +78,10 @@ namespace gazebo
               public: std::string type;
 
               /// \brief Object type.
-              public: ignition::math::Box dropRegion;
+              public: math::Box dropRegion;
 
               /// \brief Destination where objects are teleported to after a drop
-              public: ignition::math::Pose3d destination;
-
-              /// \brief Reference frame of the drop region/destination
-              public: physics::EntityPtr frame;
+              public: math::Pose destination;
 
               /// \brief Getter for the type of object to drop
               public: std::string getType() const
@@ -168,12 +164,6 @@ namespace gazebo
     /// \brief Whether there's an ongoing drop.
     public: bool dropPending = false;
 
-    /// \brief Whether to grip all models or only specific types.
-    public: bool onlyGrippableModels = false;
-
-    /// \brief Whitelist of the grippable model types to detect
-    public: std::vector<std::string> grippableModelTypes;
-
     /// \brief Attached model type.
     public: std::string attachedObjType;
 
@@ -206,9 +196,9 @@ VacuumGripperPlugin::VacuumGripperPlugin()
 /////////////////////////////////////////////////
 VacuumGripperPlugin::~VacuumGripperPlugin()
 {
-  if (this->dataPtr->world && this->dataPtr->world->Running())
+  if (this->dataPtr->world && this->dataPtr->world->GetRunning())
   {
-    auto mgr = this->dataPtr->world->Physics()->GetContactManager();
+    auto mgr = this->dataPtr->world->GetPhysicsEngine()->GetContactManager();
     mgr->RemoveFilter(this->Name());
   }
 }
@@ -220,12 +210,12 @@ void VacuumGripperPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   this->dataPtr->world = this->dataPtr->model->GetWorld();
 
   this->dataPtr->node = transport::NodePtr(new transport::Node());
-  this->dataPtr->node->Init(this->dataPtr->world->Name());
+  this->dataPtr->node->Init(this->dataPtr->world->GetName());
   this->dataPtr->name = _sdf->Get<std::string>("name");
 
   // Create the joint that will attach the objects to the suction cup
   this->dataPtr->fixedJoint =
-      this->dataPtr->world->Physics()->CreateJoint(
+      this->dataPtr->world->GetPhysicsEngine()->CreateJoint(
         "fixed", this->dataPtr->model);
   this->dataPtr->fixedJoint->SetName(this->dataPtr->model->GetName() +
       "__vacuum_gripper_fixed_joint__");
@@ -244,29 +234,6 @@ void VacuumGripperPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
     gzerr << "Suction cup link [" << suctionCupLinkElem->Get<std::string>()
           << "] not found!\n";
     return;
-  }
-
-  this->dataPtr->onlyGrippableModels = false;
-  if (_sdf->HasElement("grippable_model_types"))
-  {
-    this->dataPtr->onlyGrippableModels = true;
-    this->dataPtr->grippableModelTypes.clear();
-    sdf::ElementPtr grippableModelTypesElem = _sdf->GetElement("grippable_model_types");
-    if (!grippableModelTypesElem->HasElement("type"))
-    {
-      gzerr << "Unable to find <type> elements in the <grippable_model_types> section\n";
-      return;
-    }
-    sdf::ElementPtr grippableModelTypeElem = grippableModelTypesElem->GetElement("type");
-    while (grippableModelTypeElem)
-    {
-      // Parse the model type, which is encoded in model names.
-      std::string type = grippableModelTypeElem->Get<std::string>();
-
-      gzdbg << "New grippable model type: " << type << "\n";
-      this->dataPtr->grippableModelTypes.push_back(type);
-      grippableModelTypeElem = grippableModelTypeElem->GetNextElement("type");
-    }
   }
 
   if (_sdf->HasElement("drops"))
@@ -296,7 +263,7 @@ void VacuumGripperPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
       }
 
       sdf::ElementPtr minElem = dropRegionElem->GetElement("min");
-      ignition::math::Vector3d min = dropRegionElem->Get<ignition::math::Vector3d>("min");
+      gazebo::math::Vector3 min = dropRegionElem->Get<math::Vector3>("min");
 
       if (!dropRegionElem->HasElement("max"))
       {
@@ -306,7 +273,7 @@ void VacuumGripperPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
       }
 
       sdf::ElementPtr maxElem = dropRegionElem->GetElement("max");
-      ignition::math::Vector3d max = dropRegionElem->Get<ignition::math::Vector3d>("max");
+      gazebo::math::Vector3 max = dropRegionElem->Get<math::Vector3>("max");
 
       // Parse the destination.
       if (!dropRegionElem->HasElement("destination"))
@@ -325,30 +292,12 @@ void VacuumGripperPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
         dropRegionElem = dropRegionElem->GetNextElement("drop_region");
         continue;
       }
-
-      // Parse the frame of the drop.
-      physics::EntityPtr dropFrame = NULL;
-      if (dropRegionElem->HasElement("frame"))
-      {
-        std::string dropFrameName = dropRegionElem->Get<std::string>("frame");
-        dropFrame = this->dataPtr->world->EntityByName(dropFrameName);
-        if (!dropFrame) {
-          gzthrow(std::string("The frame '") + dropFrameName + "' does not exist");
-        }
-        if (!dropFrame->HasType(physics::Base::LINK) &&
-          !dropFrame->HasType(physics::Base::MODEL))
-        {
-          gzthrow("'frame' tag must list the name of a link or model");
-        }
-      }
-
       sdf::ElementPtr typeElement = dropRegionElem->GetElement("type");
       std::string type = typeElement->Get<std::string>();
 
-      ignition::math::Box dropRegion = ignition::math::Box(min, max);
-      ignition::math::Pose3d destination = dstElement->Get<ignition::math::Pose3d>();
-
-      VacuumGripperPluginPrivate::DropObject dropObject {type, dropRegion, destination, dropFrame};
+      math::Box dropRegion = math::Box(min, max);
+      math::Pose destination = dstElement->Get<math::Pose>();
+      VacuumGripperPluginPrivate::DropObject dropObject {type, dropRegion, destination};
       this->dataPtr->objectsToDrop.push_back(dropObject);
 
       dropRegionElem = dropRegionElem->GetNextElement("drop_region");
@@ -372,7 +321,7 @@ void VacuumGripperPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   if (!this->dataPtr->collisions.empty())
   {
     // Create a filter to receive collision information
-    auto mgr = this->dataPtr->world->Physics()->GetContactManager();
+    auto mgr = this->dataPtr->world->GetPhysicsEngine()->GetContactManager();
     auto topic = mgr->CreateFilter(this->Name(), this->dataPtr->collisions);
     if (!this->dataPtr->contactSub)
     {
@@ -459,51 +408,25 @@ void VacuumGripperPlugin::OnUpdate()
 
   if (this->dataPtr->attached && this->dataPtr->dropPending)
   {
+    auto objPose = this->dataPtr->dropAttachedModel->GetWorldPose();
     for (const auto dropObject : this->dataPtr->objectsToDrop)
     {
-      if (dropObject.type != this->dataPtr->attachedObjType)
+      if (dropObject.type == this->dataPtr->attachedObjType && \
+        dropObject.dropRegion.Contains(objPose.pos))
       {
-        continue;
+        // Drop the object.
+        this->HandleDetach();
+
+        // Teleport it to the destination.
+        this->dataPtr->dropAttachedModel->SetWorldPose(
+          dropObject.destination);
+
+        this->dataPtr->droppedObjects.push_back(this->dataPtr->attachedObjType);
+
+        this->dataPtr->dropPending = false;
+        gzdbg << "Object dropped and teleported" << std::endl;
+        break;
       }
-
-      auto objPose = this->dataPtr->dropAttachedModel->WorldPose();
-      ignition::math::Pose3d dropFramePose;
-      ignition::math::Matrix4d dropFrameTransMat;
-      if (dropObject.frame)
-      {
-        // Transform the pose of the object from world frame to the specified frame.
-        dropFramePose = dropObject.frame->WorldPose();//.Ign();
-        dropFrameTransMat = ignition::math::Matrix4d(dropFramePose);
-        ignition::math::Matrix4d objPoseWorld(objPose);//.Ign());
-        objPose = (dropFrameTransMat.Inverse() * objPoseWorld).Pose();
-      }
-
-      if (!dropObject.dropRegion.Contains(objPose.Pos()))
-      {
-        continue;
-      }
-
-      // Drop the object.
-      this->HandleDetach();
-
-      auto objDest= dropObject.destination;
-      if (dropObject.frame)
-      {
-        // Determine the destination in the world frame.
-        ignition::math::Matrix4d objDestLocal(objDest);//.Ign());
-        objDest = (dropFrameTransMat * objDestLocal).Pose();
-      }
-
-      // Teleport it to the destination.
-      this->dataPtr->dropAttachedModel->SetWorldPose(objDest);
-      this->dataPtr->dropAttachedModel->SetLinearVel(ignition::math::Vector3d::Zero);
-      this->dataPtr->dropAttachedModel->SetLinearAccel(ignition::math::Vector3d::Zero);
-
-      this->dataPtr->droppedObjects.push_back(this->dataPtr->attachedObjType);
-
-      this->dataPtr->dropPending = false;
-      gzdbg << "Object dropped and teleported" << std::endl;
-      break;
     }
   }
 
@@ -524,9 +447,9 @@ void VacuumGripperPlugin::OnContacts(ConstContactsPtr &_msg)
   for (int i = 0; i < _msg->contact_size(); ++i)
   {
     CollisionPtr collision1 = boost::dynamic_pointer_cast<Collision>(
-        this->dataPtr->world->EntityByName(_msg->contact(i).collision1()));
+        this->dataPtr->world->GetEntity(_msg->contact(i).collision1()));
     CollisionPtr collision2 = boost::dynamic_pointer_cast<Collision>(
-        this->dataPtr->world->EntityByName(_msg->contact(i).collision2()));
+        this->dataPtr->world->GetEntity(_msg->contact(i).collision2()));
 
     if ((collision1 && !collision1->IsStatic()) &&
         (collision2 && !collision2->IsStatic()))
@@ -557,7 +480,7 @@ bool VacuumGripperPlugin::GetContactNormal()
     {
       // Model in contact is the second name
       this->dataPtr->modelCollision = boost::dynamic_pointer_cast<Collision>(
-        this->dataPtr->world->EntityByName(name1));
+        this->dataPtr->world->GetEntity(name1));
       this->dataPtr->modelContactNormal = -1 * msgs::ConvertIgn(this->dataPtr->contacts[i].normal(0));
       return true;
     }
@@ -567,7 +490,7 @@ bool VacuumGripperPlugin::GetContactNormal()
     {
       // Model in contact is the first name -- frames are reversed
       this->dataPtr->modelCollision = boost::dynamic_pointer_cast<Collision>(
-        this->dataPtr->world->EntityByName(name2));
+        this->dataPtr->world->GetEntity(name2));
       this->dataPtr->modelContactNormal = msgs::ConvertIgn(this->dataPtr->contacts[i].normal(0));
       return true;
     }
@@ -575,7 +498,7 @@ bool VacuumGripperPlugin::GetContactNormal()
 
   if (!collisionPtr)
   {
-    gzdbg << "The gripper was in collision with its own model.\n";
+    gzdbg << "Somehow the gripper was in collision with itself.\n";
   }
 
   return false;
@@ -591,12 +514,12 @@ void VacuumGripperPlugin::HandleAttach()
   this->dataPtr->attached = true;
 
   this->dataPtr->fixedJoint->Load(this->dataPtr->suctionCupLink,
-      this->dataPtr->modelCollision->GetLink(), ignition::math::Pose3d());
+      this->dataPtr->modelCollision->GetLink(), math::Pose());
   this->dataPtr->fixedJoint->Init();
 
   auto modelPtr = this->dataPtr->modelCollision->GetLink()->GetModel();
   auto name = modelPtr->GetName();
-  gzdbg << "Product attached to gripper: " << name << std::endl;
+  gzdbg << "Part attached to gripper: " << name << std::endl;
 
   // Check if the object should drop.
   std::string objectType = ariac::DetermineModelType(name);
@@ -625,7 +548,7 @@ void VacuumGripperPlugin::HandleAttach()
 /////////////////////////////////////////////////
 void VacuumGripperPlugin::HandleDetach()
 {
-  gzdbg << "Detaching product from gripper." << std::endl;
+  gzdbg << "Detaching part from gripper." << std::endl;
   this->dataPtr->attached = false;
   this->dataPtr->fixedJoint->Detach();
 }
@@ -653,31 +576,13 @@ bool VacuumGripperPlugin::CheckModelContact()
   if (this->dataPtr->posCount > this->dataPtr->attachSteps &&
       !this->dataPtr->attached)
   {
-
     if (!this->GetContactNormal())
     {
       return false;
     }
-
-    if (this->dataPtr->onlyGrippableModels)
-    {
-      // Only attach whitelisted models
-      auto modelPtr = this->dataPtr->modelCollision->GetLink()->GetModel();
-      auto modelName = modelPtr->GetName();
-      gzdbg << "Product in contact with gripper: " << modelName << std::endl;
-      std::string modelType = ariac::DetermineModelType(modelName);
-      auto it = std::find(this->dataPtr->grippableModelTypes.begin(), this->dataPtr->grippableModelTypes.end(), modelType);
-      bool grippableModel = it != this->dataPtr->grippableModelTypes.end();
-      if (!grippableModel)
-      {
-        gzdbg << "Not a grippable type." << std::endl;
-        return false;
-      }
-    }
-
     // Only consider models with collision normals aligned with the normal of the gripper
-    auto gripperLinkPose = this->dataPtr->suctionCupLink->WorldPose();//.Ign();
-    ignition::math::Vector3d gripperLinkNormal =
+    auto gripperLinkPose = this->dataPtr->suctionCupLink->GetWorldPose().Ign();
+    math::Vector3 gripperLinkNormal =
       gripperLinkPose.Rot().RotateVector(ignition::math::Vector3d(0, 0, 1));
     double alignment = gripperLinkNormal.Dot(this->dataPtr->modelContactNormal);
 

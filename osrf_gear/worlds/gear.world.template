@@ -1,18 +1,10 @@
-@{
-import em, StringIO, os
-def expand_snippet(filename, data=locals()):
-    output = StringIO.StringIO()
-    interpreter = em.Interpreter(output=output)
-    interpreter.include(os.path.join(world_dir, 'snippet', filename), data)
-    print output.getvalue()
-}@
 <?xml version="1.0" ?>
 <sdf version="1.5">
-  <world name="default">
+  <world name="ariac">
     <!-- Set the initial camera pose to be looking at the workspace. -->
     <gui>
       <camera name="user_camera">
-        <pose>7.64 -6 4 0 0.34 2.5</pose>
+        <pose>-4.33 1.88 6.11 0 0.9 -0.27</pose>
       </camera>
     </gui>
 
@@ -29,50 +21,19 @@ def expand_snippet(filename, data=locals()):
     </scene>
 @[end if]@
 
-@[if drops and options['visualize_drop_regions']]@
-@[  for drop_region in drops['drop_regions']]@
-@[    if drop_region.frame == "world"]@
-    <model name="@(drop_region.name)">
-        <pose>@(' '.join([str((float(drop_region.min[i]) + float(drop_region.max[i])) * 0.5) for i in range(3)])) 0 0 0</pose>
-        <static>true</static>
-        <link name="link">
-          <visual name="visual">
-            <geometry>
-            <box>
-              <size>@(' '.join([str(float(drop_region.max[i]) - float(drop_region.min[i])) for i in range(3)]))</size>
-            </box>
-            </geometry>
-          </visual>
-        </link>
-     </model>
-@[    end if]@
-@[  end for]@
-@[end if]@
-
-
     <!-- A global light source -->
-    <light type="directional" name="sun">
-      <cast_shadows>true</cast_shadows>
-      <pose>0 0 10 0 0 0</pose>
-      <diffuse>0.8 0.8 0.8 1</diffuse>
-      <specular>0.2 0.2 0.2 1</specular>
-      <attenuation>
-        <range>1000</range>
-        <constant>0.9</constant>
-        <linear>0.01</linear>
-        <quadratic>0.001</quadratic>
-      </attenuation>
-      <direction>-0.5 0.1 -0.9</direction>
-    </light>
+    <include>
+      <uri>model://sun</uri>
+    </include>
 
     <!-- A directed light source -->
     <light name="camera_spot_light" type='spot'>
-      <pose>14 -3.0 3.0 -1.55 0.0 -1.62</pose>
+      <pose>-10 10 10 0 -1 -0.8</pose>
       <diffuse>0.5 0.5 0.5 1</diffuse>
       <specular>0.1 0.1 0.1 1</specular>
       <direction>0 0 -1</direction>
       <attenuation>
-        <range>50</range>
+        <range>20</range>
         <constant>0.5</constant>
         <linear>0.01</linear>
         <quadratic>0.001</quadratic>
@@ -85,150 +46,474 @@ def expand_snippet(filename, data=locals()):
       </spot>
     </light>
 
-    <!-- Pad to detect (and delete) boxes at the end of the belt -->
-    <include>
-      <name>drone_collection_zone</name>
-      <uri>model://drone_collection_zone_ariac</uri>
-      <pose>1.0 -4.6 0.03 0 1.5707 0</pose>
-    </include>
-
     <!-- the workcell -->
     <include>
-      <uri>model://shipping_container_short_ariac</uri>
-      <pose>0.275 -1.0 0 0 0 0</pose>
-    </include>
-    <include>
-      <uri>model://shipping_container_conveyor_tall_ariac</uri>
-      <pose>@(0.64 + conveyor_offset[0]) @(-1.0 + conveyor_offset[1]) 0 0 0 0</pose>
+      <uri>model://workcell</uri>
+      <pose>0 0 0 0 0 1.57</pose>
     </include>
 
 @[for bin_name, bin_pose in bins.items()]@
     <include>
       <name>@(bin_name)</name>
-      <uri>model://yellow_bin_ariac</uri>
+      <uri>model://workcell_bin</uri>
       <pose>@(' '.join(bin_pose.xyz)) @(' '.join(bin_pose.rpy))</pose>
     </include>
 @[end for]@
 
 @[for name, sensor in sensors.items()]@
-@[if sensor.type == "quality_control"]@
-    <!-- a quality control sensor called @(name) -->
-@{
-expand_snippet('quality_control_sensor.sdf.template')
-}@
-@[end if]@
-
 @[if sensor.type == "break_beam"]@
     <!-- a break beam sensor called @(name) -->
-@{
-expand_snippet('break_beam.sdf.template')
-}@
-@[end if]@
+    <model name="@(name)">
+      <pose>@(' '.join(sensor.pose.xyz)) @(' '.join(sensor.pose.rpy))</pose>
+      <link name="link">
+        <sensor name="@(name)" type="ray">
+          <pose>0.025 0 0 0 0 0</pose>
+          <plugin name="proximity_ray_plugin" filename="libROSProximityRayPlugin.so" >
+            <robotNamespace>ariac</robotNamespace>
+            <time_delay>0.05</time_delay><!-- this modifies the update rate of the ray sensor -->
+          </plugin>
+          <ray>
+            <range>
+              <min>0.0</min>
+              <max>1.0</max> <!-- this represents the distance at which the reflector's placed. max 12m -->
+              <resolution>0.001</resolution>
+            </range>
 
+            <!-- nothing below this line really needs to be modified upon change of sensor model -->
+
+            <scan>
+              <horizontal>
+                <samples>1</samples>
+                <resolution>1</resolution>
+                <min_angle>0</min_angle>
+                <max_angle>0</max_angle>
+              </horizontal>
+            </scan>
+            <noise>
+              <type>gaussian</type>
+              <mean>0.0</mean>
+              <stddev>0.001</stddev>
+            </noise>
+          </ray>
+
+          <always_on>1</always_on>
+          <visualize>true</visualize>
+        </sensor>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.1</mass>
+        </inertial>
+        <visual name="visual">
+          <geometry>
+            <mesh>
+              <uri>model://hokuyo/meshes/hokuyo.dae</uri>
+            </mesh>
+          </geometry>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <mesh>
+              <uri>model://hokuyo/meshes/hokuyo.dae</uri>
+            </mesh>
+          </geometry>
+        </collision>
+      </link>
+      <static>true</static>
+    </model>
+
+@[end if]@
 @[if sensor.type == "proximity_sensor"]@
     <!-- a proximity sensor called @(name) -->
-@{
-expand_snippet('proximity_sensor.sdf.template')
-}@
+    <model name="@(name)">
+      <pose>@(' '.join(sensor.pose.xyz)) @(' '.join(sensor.pose.rpy))</pose>
+      <static>true</static>
+      <link name="body">
+        <visual name="visual">
+          <pose>0 0 0 0 1.5708 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.006</radius> <!-- diameter of sensing head -->
+              <length>0.046</length> <!-- length of sensor body -->
+            </cylinder>
+          </geometry>
+        </visual>
+        <collision name="collision">
+          <pose>0 0 0 0 1.5708 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.006</radius> <!-- diameter of sensing head -->
+              <length>0.046</length> <!-- length of sensor body -->
+            </cylinder>
+          </geometry>
+        </collision>
+        <sensor name="@(name)" type="ray">
+          <pose>0.023 0 0 0 0 0</pose>
+          <plugin filename="libgazebo_ros_range.so" name="gazebo_ros_range">
+            <gaussianNoise>0.001</gaussianNoise>
+            <alwaysOn>true</alwaysOn>
+            <updateRate>20</updateRate>
+            <topicName>@(name)</topicName>
+            <frameName>@(name)_frame</frameName>
+            <robotNamespace>ariac</robotNamespace>
+            <fov>0.125</fov>
+            <radiation>ultrasound</radiation>
+          </plugin>
+
+          <ray>
+            <range>
+              <min>0.01</min>
+              <max>0.15</max>
+              <resolution>0.01</resolution>
+            </range>
+            <scan>
+              <horizontal>
+                  <samples>5</samples>
+                  <resolution>1.0</resolution>
+                  <min_angle>-0.0625</min_angle>
+                  <max_angle>0.0625</max_angle>
+                </horizontal>
+                <vertical>
+                  <samples>5</samples>
+                  <resolution>1</resolution>
+                  <min_angle>-0.0625</min_angle>
+                  <max_angle>0.0625</max_angle>
+                </vertical>
+            </scan>
+          </ray>
+
+          <always_on>1</always_on>
+          <visualize>true</visualize>
+        </sensor>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.1</mass>
+        </inertial>
+      </link>
+      <link name="cord">
+        <gravity>false</gravity>
+        <visual name="visual">
+          <pose>-0.025 0 0 0 1.5708 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.001</radius> <!-- diameter of sensing head -->
+              <length>0.02</length> <!-- length of sensor body -->
+            </cylinder>
+          </geometry>
+        </visual>
+        <collision name="collision">
+          <pose>-0.025 0 0 0 1.5708 0</pose>
+          <geometry>
+            <cylinder>
+              <radius>0.001</radius> <!-- diameter of sensing head -->
+              <length>0.02</length> <!-- length of sensor body -->
+            </cylinder>
+          </geometry>
+        </collision>
+      </link>
+    </model>
 
 @[end if]@
 @[if sensor.type == "logical_camera"]@
     <!-- a logical camera called @(name) -->
-@{
-expand_snippet('logical_camera.sdf.template')
-}@
+    <include>
+      <uri>model://logical_camera</uri>
+      <name>@(name)</name>
+      <pose>@(' '.join(sensor.pose.xyz)) @(' '.join(sensor.pose.rpy))</pose>
+      <static>true</static>
+    </include>
 
-@[end if]@
-@[if sensor.type == "depth_camera"]@
-    <!-- a laser profiler called @(name) -->
-@{
-expand_snippet('depth_camera.sdf.template')
-}@
 @[end if]@
 @[if sensor.type == "laser_profiler"]@
     <!-- a laser profiler called @(name) -->
-@{
-expand_snippet('laser_profiler.sdf.template')
-}@
+    <model name="@(name)">
+      <pose>@(' '.join(sensor.pose.xyz)) @(' '.join(sensor.pose.rpy))</pose>
+      <static>true</static>
+      <link name="link">
+        <visual name="body">
+          <geometry>
+            <box>
+              <size>0.093 0.05 0.167</size>
+            </box>
+          </geometry>
+        </visual>
+        <collision name='collision'>
+          <geometry>
+            <box>
+              <size>0.093 0.05 0.167</size>
+            </box>
+          </geometry>
+        </collision>
+        <sensor name="laser_profiler" type="ray">
+          <update_rate>100</update_rate>
+          <pose>0 0 0.06 0 0 0</pose>
+          <plugin name="proximity_ray_plugin" filename="libgazebo_ros_laser.so" >
+            <!-- If the namespace is set to ariac, the frame will also be namespaced -->
+            <!-- So, we manually namespace the topic only -->
+            <robotNamespace>/</robotNamespace>
+            <frameName>@(name)_frame</frameName>
+            <topicName>ariac/@(name)</topicName>
+          </plugin>
+          <ray>
+            <range>
+              <min>0.181</min>
+              <max>0.725</max>
+              <resolution>0.001</resolution>
+            </range>
+            <scan>
+              <horizontal>
+                <samples>400</samples>
+                <resolution>1</resolution>
+                <min_angle>-0.251</min_angle>
+                <max_angle>0.251</max_angle>
+              </horizontal>
+            </scan>
+
+            <!-- nothing below this line really needs to be modified upon change of sensor model -->
+
+            <noise>
+              <type>gaussian</type>
+              <mean>0.0</mean>
+              <stddev>0.001</stddev>
+            </noise>
+          </ray>
+
+          <always_on>1</always_on>
+          <visualize>true</visualize>
+        </sensor>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.1</mass>
+        </inertial>
+      </link>
+    </model>
+
 @[end if]@
 @[end for]@
 
-@{shipping_boxes_on_belt = 0}@
-@[if options['insert_shipping_boxes']]@
-@[  if options['start_box_at_belt_center']]@
-    <!-- start with an extra box in the middle of the belt -->
-@{shipping_box_name = 'shipping_box_' + str(shipping_boxes_on_belt)}@
-    <model name="@(shipping_box_name)">
-      <pose>@(1.15 + conveyor_offset[0]) 0.9 @(0.45 + conveyor_offset[2]) 0 0 0</pose>
-@{
-expand_snippet('shipping_box.sdf.template')
-}@
-    </model>
-@{shipping_boxes_on_belt += 1}@
-@[  end if]@
-
-    <!-- start with a box on the belt -->
-@{shipping_box_name = 'shipping_box_' + str(shipping_boxes_on_belt)}@
-    <model name="@(shipping_box_name)">
-      <pose>@(1.15 + conveyor_offset[0]) 4.0 @(0.7 + conveyor_offset[2]) 0 0 0</pose>
-@{
-expand_snippet('shipping_box.sdf.template')
-}@
-    </model>
-@{shipping_boxes_on_belt += 1}@
-
-@[end if]@
-
-@{belt_models_loop = True}@
-@{belt_population_cycles = options['belt_population_cycles'] if belt_models_loop else 1}
-
-@{obj_type_index = 0}@
-@[for obj_type, spawn_times in belt_models.items()]@
-    <!-- Pool of @(obj_type) objects -->
-@[  for index in range(belt_population_cycles * len(spawn_times))]@
-@[    if obj_type is 'shipping_box']@
-@[      if options['insert_shipping_boxes']]@
-@{shipping_box_name = 'shipping_box_' + str(index + shipping_boxes_on_belt)}@
-    <model name="@(shipping_box_name)">
-      <pose>@(7.5 + 1.25 * obj_type_index) @(-9.8 + 1.25 * index) -4.9 0 0 0</pose>
-@{
-expand_snippet('shipping_box.sdf.template')
-}@
-    </model>
-@[      end if]@
-@[    else]@
+    <!-- a wall to delete objects at the end of the belt -->
     <include>
-      <uri>model://@(obj_type)_ariac</uri>
-      <name>@(obj_type)_@(index)</name>
-      <pose>@(7.5 + 0.25 * obj_type_index) @(-9.8 + 0.25 * index) -5.0 0 0 0</pose>
+      <uri>model://deletion_wall</uri>
+      <pose>1.2 -4.1 1.41 0 0 1.5708</pose>
     </include>
-@[    end if]@
 
-@[  end for]@
-@{obj_type_index += 1}@
+
+
+@{belt_parts_loop = True}@
+@{belt_population_cycles = options['belt_population_cycles'] if belt_parts_loop else 1}
+
+@[for obj_type, spawn_times in belt_parts.items()]@
+    <!-- Pool of @(obj_type) objects -->
+    <population name="@(obj_type)_population">
+      <model name="populate_conveyor|@(obj_type)">
+        <include>
+          <uri>model://@(obj_type)_ariac</uri>
+        </include>
+      </model>
+      <pose>-16.5 -3 2.1 0 0 0</pose>
+      <distribution>
+        <type>grid</type>
+        <rows>@(belt_population_cycles * len(spawn_times))</rows>
+        <cols>1</cols>
+        <step>0.2 0.2 0</step>
+      </distribution>
+    </population>
+
 @[end for]@
 
-    <!-- drone for delivering shipping boxes -->
-    <model name="drone">
-      <pose>-1.4 -9.4 4.3 0 0 1.5707</pose>
+@[if options['insert_agvs']]@
+@[for agv_id in [1,2]]@
+    <!-- AGV@(str(agv_id)) -->
+    <model name="agv@(str(agv_id))">
+      <pose>0.3 @(3.3 if agv_id == 1 else -3.3) 0 0 0 @(3.14159 if agv_id == 1 else 0)</pose>
       <include>
-        <name>drone</name>
-        <uri>model://drone_with_box_ariac</uri>
+        <name>agv@(str(agv_id))</name>
+        <uri>model://warehouse_robot_ariac</uri>
       </include>
-      <plugin name="drone_plugin" filename="libROSDronePlugin.so">
-        <update_rate>10</update_rate>
-        <submit_shipment_service_name>/ariac/submit_shipment</submit_shipment_service_name>
-        <waiting_box_topic>/ariac/waiting_shipping_box</waiting_box_topic>
-        <collection_point>@(1.4 + conveyor_offset[0]) @(-4.4 + conveyor_offset[1]) @(0.8 + conveyor_offset[2])</collection_point>
+      <plugin name="agv_plugin" filename="libROSAGVPlugin.so">
+        <submit_tray_service_name>/ariac/submit_tray</submit_tray_service_name>
+        <clear_tray_service_name>/ariac/kit_tray_@(str(agv_id))/clear_tray</clear_tray_service_name>
+        <lock_tray_service_name>/ariac/kit_tray_@(str(agv_id))/lock_models</lock_tray_service_name>
+        <index>@(str(agv_id))</index>
       </plugin>
+
+      <!-- a tray for building kits -->
+      <!-- (this has to be in a model tag so logical cameras can detect it as a nested model) -->
+      <model name="kit_tray_@(str(agv_id))">
+        <pose>0.0 0.15 0.75 0 0 0</pose>
+        <!--pose>0.0 @(3.3 if agv_id == 1 else -3.3) 0.75 0 0 @(3.14159 if agv_id == 1 else 0)</pose-->
+        <include>
+          <name>kit_tray_@(str(agv_id))</name>
+          <uri>model://kit_tray_ariac</uri>
+        </include>
+        <plugin name="kit_tray_plugin" filename="libROSAriacKitTrayPlugin.so">
+          <contact_sensor_name>kit_tray_contact</contact_sensor_name>
+          <clear_tray_service_name>/ariac/kit_tray_@(str(agv_id))/clear_tray</clear_tray_service_name>
+          <lock_models_service_name>/ariac/kit_tray_@(str(agv_id))/lock_models</lock_models_service_name>
+          <update_rate>20</update_rate>
+          <faulty_parts>
+@[for part_name, part_info in faulty_parts.items()]@
+            <name>@(part_name)</name>
+@[end for]@
+          </faulty_parts>
+        </plugin>
+      </model>
+
+      <!-- join the tray and agv -->
+      <joint name="agv_tray" type="fixed">
+          <parent>agv@(str(agv_id))::link</parent>
+          <child>kit_tray_@(str(agv_id))::kit_tray_@(str(agv_id))::tray</child>
+      </joint>
     </model>
+
+    <model name="quality_control_sensor_@(str(agv_id))">
+      <pose>0.3 @(3.5 if agv_id == 1 else -3.5) 1.5 0 1.574 @(-1.574 if agv_id == 1 else 1.574)</pose>
+      <plugin name="ros_logical_camera" filename="libROSLogicalCameraPlugin.so">
+        <robotNamespace>ariac</robotNamespace>
+        <position_noise>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.001</stddev>
+          </noise>
+        </position_noise>
+        <orientation_noise>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.01</stddev>
+          </noise>
+        </orientation_noise>
+        <known_model_names>
+@[for part_name, part_info in faulty_parts.items()]@
+          <name>@(part_name)</name>
+@[end for]@
+        </known_model_names>
+      </plugin>
+      <link name="link">
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.1</mass>
+          <inertia>
+            <ixx>0.000166667</ixx>
+            <iyy>0.000166667</iyy>
+            <izz>0.000166667</izz>
+          </inertia>
+        </inertial>
+
+        <collision name="collision">
+          <pose>0 0.02 0 0 0 -1.5708</pose>
+          <geometry>
+            <mesh>
+              <uri>model://logical_camera/meshes/camera.dae</uri>
+            </mesh>
+          </geometry>
+        </collision>
+
+        <visual name="visual">
+          <pose>0 0.02 0 0 0 -1.5708</pose>
+          <geometry>
+            <mesh>
+              <uri>model://logical_camera/meshes/camera.dae</uri>
+            </mesh>
+          </geometry>
+        </visual>
+
+        <sensor name="logical_camera" type="logical_camera">
+          <logical_camera>
+            <near>0.73</near>
+            <far>0.78</far>
+            <horizontal_fov>0.7</horizontal_fov>
+            <aspect_ratio>0.35</aspect_ratio>
+          </logical_camera>
+
+          <visualize>false</visualize>
+          <always_on>true</always_on>
+          <update_rate>10</update_rate>
+        </sensor>
+      </link>
+    </model>
+
+@[end for]@
+@[end if]@
 
     <!-- an invisible conveyor belt -->
-      <include>
-        <name>conveyor_belt</name>
-        <pose>@(0 + conveyor_offset[0]) 0 @(conveyor_offset[2]) 0 0 0</pose>
-        <uri>model://conveyor_belt_tall_ariac</uri>
-      </include>
+    <model name="conveyor_belt">
+
+      <model name="conveyor_belt_fixed">
+        <static>true</static>
+        <pose>1.21 5 0.8126 0 0 -1.57079</pose>
+        <link name="link">
+          <pose>0 0 0 0 0 0</pose>
+        </link>
+      </model>
+
+      <model name="conveyor_belt_moving">
+        <static>false</static>
+        <pose>1.21 -2 0.8126 0 0 -1.57079</pose>
+        <link name="belt">
+          <pose>-5 0 0 0 0 0</pose>
+          <inertial>
+            <inertia>
+              <ixx>3.8185</ixx>
+              <ixy>0</ixy>
+              <ixz>0</ixz>
+              <iyy>1781.5</iyy>
+              <iyz>0</iyz>
+              <izz>1784.72</izz>
+            </inertia>
+            <mass>100</mass>
+          </inertial>
+          <!--Uncomment for debugging -->
+          <!--
+          <visual name="belt_visual">
+            <geometry>
+              <box>
+                <size>14.62206 0.65461 0.18862</size>
+              </box>
+            </geometry>
+          </visual>
+          -->
+          <collision name="belt_collision">
+            <geometry>
+              <box>
+                <size>14.62206 0.65461 0.18862</size>
+              </box>
+            </geometry>
+            <surface>
+              <friction>
+                <ode>
+                  <mu>1.0</mu>
+                  <mu2>1.0</mu2>
+                </ode>
+                <torsional>
+                  <coefficient>1000.0</coefficient>
+                  <patch_radius>0.1</patch_radius>
+                </torsional>
+              </friction>
+            </surface>
+          </collision>
+        </link>
+      </model>
+
+      <joint name="belt_joint" type="prismatic">
+        <parent>conveyor_belt_fixed::link</parent>
+        <child>conveyor_belt_moving::belt</child>
+        <axis>
+          <xyz>1 0 0</xyz>
+          <limit>
+            <lower>0</lower>
+            <upper>1.0</upper>
+          </limit>
+        </axis>
+      </joint>
+
+      <plugin name="conveyor_belt_plugin" filename="libROSConveyorBeltPlugin.so">
+        <robot_namespace>/ariac</robot_namespace>
+        <population_rate_modifier_topic>/ariac/population/rate_modifier</population_rate_modifier_topic>
+        <link>conveyor_belt::conveyor_belt_moving::belt</link>
+        <power>0</power>
+      </plugin>
+    </model>
 
 @[if options['insert_models_over_bins']]@
     <!-- Populate the bins -->
@@ -240,7 +525,7 @@ expand_snippet('shipping_box.sdf.template')
     </include>
 @[end for]@
 @[end if]@
-@[if belt_models]@
+@[if belt_parts]@
 
     <!-- Populate the conveyor belt -->
     <plugin filename="libROSPopulationPlugin.so" name="populate_conveyor">
@@ -248,17 +533,15 @@ expand_snippet('shipping_box.sdf.template')
       <rate_modifier_topic>/ariac/population/rate_modifier</rate_modifier_topic>
       <control_topic>/ariac/population/control</control_topic>
       <state_topic>/ariac/population/state</state_topic>
-      <start_index>@(shipping_boxes_on_belt)</start_index>
-      <prefix_object_names>false</prefix_object_names>
-      <loop_forever>@("true" if belt_models_loop else "false")</loop_forever>
+      <loop_forever>@("true" if belt_parts_loop else "false")</loop_forever>
       <frame>conveyor_belt::conveyor_belt_fixed</frame>
       <object_sequence>
-@[for product_name, spawn_times in belt_models.items()]@
-  @[for spawn_time, product in spawn_times.items()]@
+@[for part_name, spawn_times in belt_parts.items()]@
+  @[for spawn_time, part in spawn_times.items()]@
         <object>
           <time>@(spawn_time)</time>
-          <type>@(product.type)</type>
-          <pose>@(' '.join(product.pose.xyz)) @(' '.join(product.pose.rpy))</pose>
+          <type>@(part.type)</type>
+          <pose>@(' '.join(part.pose.xyz)) @(' '.join(part.pose.rpy))</pose>
         </object>
   @[end for]@
 @[end for]@
@@ -274,37 +557,31 @@ expand_snippet('shipping_box.sdf.template')
       <start_competition_service_name>/ariac/start_competition</start_competition_service_name>
       <end_competition_service_name>/ariac/end_competition</end_competition_service_name>
       <population_activate_topic>/ariac/populate_belt</population_activate_topic>
-      <conveyor_enable_topic>/ariac/conveyor_enable</conveyor_enable_topic>
       <conveyor_control_topic>/ariac/conveyor/control</conveyor_control_topic>
-      <submit_shipment_service_name>/ariac/submit_shipment</submit_shipment_service_name>
+      <submit_tray_service_name>/ariac/submit_tray</submit_tray_service_name>
       <material_locations_service_name>/ariac/material_locations</material_locations_service_name>
       <orders_topic>/ariac/orders</orders_topic>
 @[for order_name, order in orders.items()]@
       <order>
-        <name>@(order_name)</name>
 @[if order['announcement_condition'] == 'time']@
         <start_time>@(order['announcement_condition_value'])</start_time>
 @[end if]@
-@[if order['announcement_condition'] == 'wanted_products']@
-        <interrupt_on_wanted_products>@(order['announcement_condition_value'])</interrupt_on_wanted_products>
+@[if order['announcement_condition'] == 'wanted_parts']@
+        <interrupt_on_wanted_parts>@(order['announcement_condition_value'])</interrupt_on_wanted_parts>
 @[end if]@
-@[if order['announcement_condition'] == 'unwanted_products']@
-        <interrupt_on_unwanted_products>@(order['announcement_condition_value'])</interrupt_on_unwanted_products>
+@[if order['announcement_condition'] == 'unwanted_parts']@
+        <interrupt_on_unwanted_parts>@(order['announcement_condition_value'])</interrupt_on_unwanted_parts>
 @[end if]@
-@[for shipment_index in range(order['shipment_count'])]
-@{
-if '_update' in order_name:
-    order_name = order_name.split('_update')[0]
-}@
-        <shipment>
-          <shipment_type>@(order_name)_shipment_@(shipment_index)</shipment_type>
-@[for product in order['products']]@
-          <product>
-            <type>@(product.type)</type>
-            <pose>@(' '.join(product.pose.xyz)) @(' '.join(product.pose.rpy))</pose>
-          </product>
+@[for kit_index in range(order['kit_count'])]
+        <kit>
+          <kit_type>@(order_name)_kit_@(kit_index)</kit_type>
+@[for part in order['parts']]@
+          <object>
+            <type>@(part.type)</type>
+            <pose>@(' '.join(part.pose.xyz)) @(' '.join(part.pose.rpy))</pose>
+          </object>
 @[end for]@
-        </shipment>
+        </kit>
 @[end for]@
       </order>
 @[end for]@
@@ -320,118 +597,49 @@ if '_update' in order_name:
         </material>
 @[end for]@
       </material_locations>
-@[if sensor_blackout]@
-      <sensor_blackout>
-        <duration>@(sensor_blackout['duration'])</duration>
-        <product_count>@(sensor_blackout['product_count'])</product_count>
-        <topic>/ariac/sensor_enable</topic>
-      </sensor_blackout>
-@[end if]@
-      <update_rate>10</update_rate>
 
     </plugin>
 
-    <!-- Plane under the workcell on which 'removed' models can be placed -->
-    <model name="under_workcell_plane">
-      <pose>0 0 -5.1 0 0 0</pose>
-      <static>true</static>
-      <link name="link">
-        <collision name="collision">
-          <geometry>
-            <plane>
-              <normal>0 0 1</normal>
-              <size>25 25</size>
-            </plane>
-          </geometry>
-          <surface>
-            <friction>
-              <ode>
-                <mu>100</mu>
-                <mu2>50</mu2>
-              </ode>
-            </friction>
-          </surface>
-        </collision>
-      </link>
-    </model>
-
-    <!-- A ground plane to hide the under_workcell_plane -->
-    <model name="ground_plane">
-      <static>true</static>
-      <pose>-50 50 0 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <cast_shadows>false</cast_shadows>
-          <geometry>
-            <plane>
-              <normal>0 0 1</normal>
-              <size>150 150</size>
-            </plane>
-          </geometry>
-          <material>
-            <script>
-              <uri>file://media/materials/scripts/gazebo.material</uri>
-              <name>Gazebo/Grey</name>
-            </script>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-@[if options['fill_demo_shipment'] and orders and options['insert_shipping_boxes']]@
+@[if options['fill_demo_tray'] and orders]@
 @{
 order_name, order = orders.items()[0]
 count = {}
 }@
-    <!-- Populate shipping_box_0 with order products -->
-    <plugin filename="libPopulationPlugin.so" name="populate_box_0">
+    <!-- Populate kit tray with order parts -->
+    <plugin filename="libPopulationPlugin.so" name="populate_kit_tray_1">
       <activation_topic>/ariac/populate_belt</activation_topic>
       <loop_forever>false</loop_forever>
-      <prefix_object_names>true</prefix_object_names>
-      <frame>shipping_box_0::box_base</frame>
+      <frame>agv1::kit_tray_1::kit_tray_1::tray</frame>
       <object_sequence>
-@[for product in order['products']]@
+@[for part in order['parts']]@
         <object>
           <time>0.0</time>
-          <type>@(product.type)</type>
-          <pose>@(' '.join(product.pose.xyz[0:-1])) 0.1 @(' '.join(product.pose.rpy))</pose>
+          <type>@(part.type)</type>
+          <pose>@(' '.join(part.pose.xyz[0:-1])) 0.1 @(' '.join(part.pose.rpy))</pose>
         </object>
 @[end for]@
       </object_sequence>
-      <update_rate>10</update_rate>
     </plugin>
 
-    <!-- Insert models to fill the shipping box -->
-@[for product in order['products']]@
+    <!-- Insert models to fill the kit tray -->
+@[for part in order['parts']]@
 @{
 try:
-    id = count[product.type]
+    id = count[part.type]
 except:
     id = 0
 }@
     <include>
-      <name>populate_box_0|@(product.type)_@(id)</name>
-      <uri>model://@(product.type)_ariac</uri>
-      <pose>-7.5 -3 -1.0 0 0 0</pose>
+      <name>populate_kit_tray_1|@(part.type)_clone_@(id)</name>
+      <uri>model://@(part.type)_ariac</uri>
+      <pose>-7.5 -3 2.1 0 0 0</pose>
     </include>
 @{
-count[product.type] = id + 1
+count[part.type] = id + 1
 }@
 @[end for]@
 
 @[end if]@
-
-    <!-- Plugin to stop the belt when congestion is detected. -->
-    <!-- There's a `congestion_sensor` at the end of the belt that's a break beam.
-      If this detects a model, and the `drone_collection_zone` detects a box waiting,
-      then this plugin will set the belt power to 0 and disable conveyor belt control.
-      Control will be reenabled when the waiting box gets collected (power left at 0). -->
-    <plugin filename="libConveyorCongestionPlugin.so" name="congestion_controller">
-      <congestion_sensor_topic>/ariac/congestion_sensor</congestion_sensor_topic>
-      <conveyor_control_topic>/ariac/conveyor_enable</conveyor_control_topic>
-      <waiting_box_topic>/ariac/waiting_shipping_box</waiting_box_topic>
-      <update_rate>10</update_rate>
-    </plugin>
 
   </world>
 </sdf>

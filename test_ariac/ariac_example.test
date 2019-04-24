@@ -1,12 +1,11 @@
 <launch>
   <!-- use a sample comp+user config, and a supplementary config file that
-      causes shipping_box_0 to be filled when the comp starts -->
+      causes AGV1's tray to be filled when the comp starts -->
   <node name="ariac_sim" pkg="osrf_gear" type="gear.py"
         args="-f
               $(find osrf_gear)/config/sample.yaml
-              $(find osrf_gear)/config/sample_user_config.yaml
-              --fill-demo-shipment
+              $(find test_ariac)/test/fill_demo_tray.yaml
               --verbose --no-gui"/>
   <test pkg="test_ariac" type="test_example_node.py" test-name="ariac_example"
-        time-limit="100.0"/>
+        time-limit="60.0"/>
 </launch>

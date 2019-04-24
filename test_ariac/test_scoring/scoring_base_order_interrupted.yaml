@@ -1,5 +1,5 @@
 options:
-  fill_demo_shipment: false
+  fill_demo_tray: false
   insert_models_over_bins: true
   spawn_extra_models: true
   model_type_aliases:
@@ -12,8 +12,8 @@ orders:
   order_0:
     announcement_condition: time
     announcement_condition_value: 0.0
-    shipment_count: 1
-    products:
+    kit_count: 1
+    parts:
       part_0:
         type: order_part1
         pose:
@@ -40,10 +40,10 @@ orders:
           xyz: [0.0, 0.15, 0]
           rpy: [0, 0, 0]
   order_1:
-    announcement_condition: unwanted_products
+    announcement_condition: unwanted_parts
     announcement_condition_value: 2
-    shipment_count: 1
-    products:
+    kit_count: 1
+    parts:
       part_0:
         type: order_part3
         pose:

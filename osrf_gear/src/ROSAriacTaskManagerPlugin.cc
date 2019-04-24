@@ -16,23 +16,20 @@
 */
 
 #include <algorithm>
-#include <chrono>
 #include <cstdlib>
 #include <limits>
 #include <mutex>
 #include <ostream>
 #include <string>
-#include <thread>
 #include <vector>
 #include <gazebo/common/Assert.hh>
 #include <gazebo/common/Console.hh>
 #include <gazebo/common/Events.hh>
-#include <ignition/math/Pose3.hh>
+#include <gazebo/math/Pose.hh>
 #include <gazebo/msgs/gz_string.pb.h>
 #include <gazebo/physics/PhysicsTypes.hh>
 #include <gazebo/physics/World.hh>
 #include <gazebo/transport/transport.hh>
-#include <gazebo/util/LogRecord.hh>
 #include <ros/ros.h>
 #include <sdf/sdf.hh>
 #include <std_msgs/Float32.h>
@@ -43,8 +40,10 @@
 #include "osrf_gear/ARIAC.hh"
 #include "osrf_gear/ROSAriacTaskManagerPlugin.hh"
 #include "osrf_gear/AriacScorer.h"
-#include "osrf_gear/Shipment.h"
-#include "osrf_gear/Product.h"
+#include <osrf_gear/ConveyorBeltControl.h>
+#include <osrf_gear/ConveyorBeltState.h>
+#include "osrf_gear/Kit.h"
+#include "osrf_gear/KitObject.h"
 #include "osrf_gear/Order.h"
 #include "osrf_gear/VacuumGripperState.h"
 
@@ -82,8 +81,8 @@ namespace gazebo
     /// \brief Publishes an order.
     public: ros::Publisher orderPub;
 
-    /// \brief ROS subscriber for the shipping box states.
-    public: ros::Subscriber shippingBoxInfoSub;
+    /// \brief ROS subscriber for the tray states.
+    public: ros::Subscriber trayInfoSub;
 
     /// \brief ROS subscriber for the gripper state.
     public: ros::Subscriber gripperStateSub;
@@ -94,9 +93,6 @@ namespace gazebo
     /// \brief Publishes the game score total.
     public: ros::Publisher taskScorePub;
 
-    /// \brief Name of service that allows the user to start the competition.
-    public: std::string compStartServiceName;
-
     /// \brief Service that allows the user to start the competition.
     public: ros::ServiceServer compStartServiceServer;
 
@@ -106,32 +102,17 @@ namespace gazebo
     /// \brief Service that allows users to query the location of materials.
     public: ros::ServiceServer getMaterialLocationsServiceServer;
 
-    /// \brief Service that allows a shipment to be submitted for inspection.
-    public: ros::ServiceServer submitShipmentServiceServer;
+    /// \brief Service that allows a tray to be submitted for inspection.
+    public: ros::ServiceServer submitTrayServiceServer;
 
     /// \brief Transportation node.
     public: transport::NodePtr node;
 
-    /// \brief Publisher for enabling the product population on the conveyor.
+    /// \brief Publisher for enabling the object population on the conveyor.
     public: transport::PublisherPtr populatePub;
 
-    /// \brief Publisher for enabling the conveyor.
-    public: transport::PublisherPtr conveyorEnablePub;
-
-    /// \brief Publisher for controlling the blackout of sensors.
-    public: transport::PublisherPtr sensorBlackoutControlPub;
-
-    /// \brief Duration at which to blackout sensors.
-    public: double sensorBlackoutDuration;
-
-    /// \brief Product count at which to blackout sensors.
-    public: int sensorBlackoutProductCount = 0;
-
-    /// \brief If sensor blackout is currently in progress.
-    public: bool sensorBlackoutInProgress = false;
-
-    /// \brief The start time of the sensor blackout.
-    public: common::Time sensorBlackoutStartTime;
+    /// \brief Client for controlling the conveyor.
+    public: ros::ServiceClient conveyorControlClient;
 
     /// \brief Timer for regularly publishing state/score.
     public: ros::Timer statusPubTimer;
@@ -148,7 +129,7 @@ namespace gazebo
     /// \brief The time the sim time was last published.
     public: common::Time lastSimTimePublish;
 
-    /// \brief The time specified in the product is relative to this time.
+    /// \brief The time specified in the object is relative to this time.
     public: common::Time gameStartTime;
 
     /// \brief The time in seconds permitted to complete the trial.
@@ -164,7 +145,7 @@ namespace gazebo
     public: std::mutex mutex;
 
     // During the competition, this environment variable will be set.
-    bool competitionMode = false;
+    bool competitonMode = false;
   };
 }
 
@@ -177,26 +158,26 @@ static void fillOrderMsg(const ariac::Order &_order,
                         osrf_gear::Order &_msgOrder)
 {
   _msgOrder.order_id = _order.orderID;
-  for (const auto &shipment : _order.shipments)
+  for (const auto &kit : _order.kits)
   {
-    osrf_gear::Shipment msgShipment;
-    msgShipment.shipment_type = shipment.shipmentType;
-    for (const auto &obj : shipment.products)
+    osrf_gear::Kit msgKit;
+    msgKit.kit_type = kit.kitType;
+    for (const auto &obj : kit.objects)
     {
-      osrf_gear::Product msgObj;
+      osrf_gear::KitObject msgObj;
       msgObj.type = obj.type;
-      msgObj.pose.position.x = obj.pose.Pos().X();
-      msgObj.pose.position.y = obj.pose.Pos().Y();
-      msgObj.pose.position.z = obj.pose.Pos().Z();
-      msgObj.pose.orientation.x = obj.pose.Rot().X();
-      msgObj.pose.orientation.y = obj.pose.Rot().Y();
-      msgObj.pose.orientation.z = obj.pose.Rot().Z();
-      msgObj.pose.orientation.w = obj.pose.Rot().W();
+      msgObj.pose.position.x = obj.pose.pos.x;
+      msgObj.pose.position.y = obj.pose.pos.y;
+      msgObj.pose.position.z = obj.pose.pos.z;
+      msgObj.pose.orientation.x = obj.pose.rot.x;
+      msgObj.pose.orientation.y = obj.pose.rot.y;
+      msgObj.pose.orientation.z = obj.pose.rot.z;
+      msgObj.pose.orientation.w = obj.pose.rot.w;
 
-      // Add the product to the shipment.
-      msgShipment.products.push_back(msgObj);
+      // Add the object to the kit.
+      msgKit.objects.push_back(msgObj);
     }
-    _msgOrder.shipments.push_back(msgShipment);
+    _msgOrder.kits.push_back(msgKit);
   }
 }
 
@@ -216,33 +197,21 @@ ROSAriacTaskManagerPlugin::~ROSAriacTaskManagerPlugin()
 void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
   sdf::ElementPtr _sdf)
 {
-  gzdbg << "ARIAC VERSION: 2.1.8\n";
+  gzdbg << "ARIAC VERSION: 1.1.4\n";
   auto competitionEnv = std::getenv("ARIAC_COMPETITION");
-  this->dataPtr->competitionMode = competitionEnv != NULL;
-  gzdbg << "ARIAC COMPETITION MODE: " << (this->dataPtr->competitionMode ? competitionEnv : "false") << std::endl;
+  this->dataPtr->competitonMode = competitionEnv != NULL;
+  gzdbg << "ARIAC COMPETITION MODE: " << (this->dataPtr->competitonMode ? competitionEnv : "false") << std::endl;
 
   GZ_ASSERT(_world, "ROSAriacTaskManagerPlugin world pointer is NULL");
   GZ_ASSERT(_sdf, "ROSAriacTaskManagerPlugin sdf pointer is NULL");
   this->dataPtr->world = _world;
   this->dataPtr->sdf = _sdf;
 
-  // Initialize Gazebo transport.
-  this->dataPtr->node = transport::NodePtr(new transport::Node());
-  this->dataPtr->node->Init();
-
   std::string robotNamespace = "";
   if (_sdf->HasElement("robot_namespace"))
   {
     robotNamespace = _sdf->GetElement(
       "robot_namespace")->Get<std::string>() + "/";
-  }
-
-  // Initialize ROS
-  this->dataPtr->rosnode.reset(new ros::NodeHandle(robotNamespace));
-
-  if(ros::console::set_logger_level(ROSCONSOLE_DEFAULT_NAME, ros::console::levels::Info))
-  {
-    ros::console::notifyLoggerLevelsChanged();
   }
 
   this->dataPtr->timeLimit = -1.0;
@@ -253,9 +222,9 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
   if (_sdf->HasElement("end_competition_service_name"))
     compEndServiceName = _sdf->Get<std::string>("end_competition_service_name");
 
-  this->dataPtr->compStartServiceName = "start_competition";
+  std::string compStartServiceName = "start_competition";
   if (_sdf->HasElement("start_competition_service_name"))
-    this->dataPtr->compStartServiceName = _sdf->Get<std::string>("start_competition_service_name");
+    compStartServiceName = _sdf->Get<std::string>("start_competition_service_name");
 
   std::string taskStateTopic = "competition_state";
   if (_sdf->HasElement("task_state_topic"))
@@ -265,9 +234,9 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
   if (_sdf->HasElement("task_score_topic"))
     taskScoreTopic = _sdf->Get<std::string>("task_score_topic");
 
-  std::string conveyorEnableTopic = "conveyor/enable";
-  if (_sdf->HasElement("conveyor_enable_topic"))
-    conveyorEnableTopic = _sdf->Get<std::string>("conveyor_enable_topic");
+  std::string conveyorControlTopic = "conveyor/control";
+  if (_sdf->HasElement("conveyor_control_topic"))
+    conveyorControlTopic = _sdf->Get<std::string>("conveyor_control_topic");
 
   std::string populationActivateTopic = "populate_belt";
   if (_sdf->HasElement("population_activate_topic"))
@@ -277,9 +246,9 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
   if (_sdf->HasElement("orders_topic"))
     ordersTopic = _sdf->Get<std::string>("orders_topic");
 
-  std::string submitShipmentServiceName = "submit_shipment";
-  if (_sdf->HasElement("submit_shipment_service_name"))
-    submitShipmentServiceName = _sdf->Get<std::string>("submit_shipment_service_name");
+  std::string submitTrayServiceName = "submit_tray";
+  if (_sdf->HasElement("submit_tray_service_name"))
+    submitTrayServiceName = _sdf->Get<std::string>("submit_tray_service_name");
 
   std::string getMaterialLocationsServiceName = "material_locations";
   if (_sdf->HasElement("material_locations_service_name"))
@@ -293,11 +262,9 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
     orderElem = _sdf->GetElement("order");
   }
 
+  unsigned int orderCount = 0;
   while (orderElem)
   {
-    // Parse the order name.
-    ariac::OrderID_t orderID = orderElem->Get<std::string>("name");
-
     // Parse the start time.
     double startTime = std::numeric_limits<double>::infinity();
     if (orderElem->HasElement("start_time"))
@@ -307,17 +274,17 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
     }
 
     // Parse the interruption criteria.
-    int interruptOnUnwantedProducts = -1;
-    if (orderElem->HasElement("interrupt_on_unwanted_products"))
+    int interruptOnUnwantedParts = -1;
+    if (orderElem->HasElement("interrupt_on_unwanted_parts"))
     {
-      sdf::ElementPtr interruptOnUnwantedProductsElem = orderElem->GetElement("interrupt_on_unwanted_products");
-      interruptOnUnwantedProducts = interruptOnUnwantedProductsElem->Get<int>();
+      sdf::ElementPtr interruptOnUnwantedPartsElem = orderElem->GetElement("interrupt_on_unwanted_parts");
+      interruptOnUnwantedParts = interruptOnUnwantedPartsElem->Get<int>();
     }
-    int interruptOnWantedProducts = -1;
-    if (orderElem->HasElement("interrupt_on_wanted_products"))
+    int interruptOnWantedParts = -1;
+    if (orderElem->HasElement("interrupt_on_wanted_parts"))
     {
-      sdf::ElementPtr interruptOnWantedProductsElem = orderElem->GetElement("interrupt_on_wanted_products");
-      interruptOnWantedProducts = interruptOnWantedProductsElem->Get<int>();
+      sdf::ElementPtr interruptOnWantedPartsElem = orderElem->GetElement("interrupt_on_wanted_parts");
+      interruptOnWantedParts = interruptOnWantedPartsElem->Get<int>();
     }
 
     // Parse the allowed completion time.
@@ -328,79 +295,80 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
       allowedTime = allowedTimeElement->Get<double>();
     }
 
-    // Parse the shipments.
-    if (!orderElem->HasElement("shipment"))
+    // Parse the kits.
+    if (!orderElem->HasElement("kit"))
     {
-      gzerr << "Unable to find <shipment> element in <order>. Ignoring" << std::endl;
+      gzerr << "Unable to find <kit> element in <order>. Ignoring" << std::endl;
       orderElem = orderElem->GetNextElement("order");
       continue;
     }
 
-    // Store all shipments for an order.
-    std::vector<ariac::Shipment> shipments;
+    // Store all kits for an order.
+    std::vector<ariac::Kit> kits;
 
-    sdf::ElementPtr shipmentElem = orderElem->GetElement("shipment");
-    while (shipmentElem)
+    sdf::ElementPtr kitElem = orderElem->GetElement("kit");
+    while (kitElem)
     {
-      // Check the validity of the shipment.
-      if (!shipmentElem->HasElement("product"))
+      // Check the validity of the kit.
+      if (!kitElem->HasElement("object"))
       {
-        gzerr << "Unable to find <product> element in <shipment>. Ignoring"
+        gzerr << "Unable to find <object> element in <kit>. Ignoring"
               << std::endl;
-        shipmentElem = shipmentElem->GetNextElement("shipment");
+        kitElem = kitElem->GetNextElement("kit");
         continue;
       }
 
-      ariac::Shipment shipment;
+      ariac::Kit kit;
 
-      // Parse the shipment type.
-      ariac::ShipmentType_t shipmentType;
-      if (shipmentElem->HasElement("shipment_type"))
+      // Parse the kit type.
+      ariac::KitType_t kitType;
+      if (kitElem->HasElement("kit_type"))
       {
-        shipmentType = shipmentElem->Get<std::string>("shipment_type");
+        kitType = kitElem->Get<std::string>("kit_type");
       }
-      shipment.shipmentType = shipmentType;
+      kit.kitType = kitType;
 
-      // Parse the products inside the shipment.
-      sdf::ElementPtr productElem = shipmentElem->GetElement("product");
-      while (productElem)
+      // Parse the objects inside the kit.
+      sdf::ElementPtr objectElem = kitElem->GetElement("object");
+      while (objectElem)
       {
-        // Parse the product type.
-        if (!productElem->HasElement("type"))
+        // Parse the object type.
+        if (!objectElem->HasElement("type"))
         {
-          gzerr << "Unable to find <type> in product.\n";
-          productElem = productElem->GetNextElement("product");
+          gzerr << "Unable to find <type> in object.\n";
+          objectElem = objectElem->GetNextElement("object");
           continue;
         }
-        sdf::ElementPtr typeElement = productElem->GetElement("type");
+        sdf::ElementPtr typeElement = objectElem->GetElement("type");
         std::string type = typeElement->Get<std::string>();
 
-        // Parse the product pose (optional).
-        if (!productElem->HasElement("pose"))
+        // Parse the object pose (optional).
+        if (!objectElem->HasElement("pose"))
         {
-          gzerr << "Unable to find <pose> in product.\n";
-          productElem = productElem->GetNextElement("product");
+          gzerr << "Unable to find <pose> in object.\n";
+          objectElem = objectElem->GetNextElement("object");
           continue;
         }
-        sdf::ElementPtr poseElement = productElem->GetElement("pose");
-        ignition::math::Pose3d pose = poseElement->Get<ignition::math::Pose3d>();
+        sdf::ElementPtr poseElement = objectElem->GetElement("pose");
+        math::Pose pose = poseElement->Get<math::Pose>();
 
-        // Add the product to the shipment.
-        bool isFaulty = false;  // We never want to request faulty products.
-        ariac::Product obj = {type, isFaulty, pose};
-        shipment.products.push_back(obj);
+        // Add the object to the kit.
+        bool isFaulty = false;  // We never want to request faulty parts.
+        ariac::KitObject obj = {type, isFaulty, pose};
+        kit.objects.push_back(obj);
 
-        productElem = productElem->GetNextElement("product");
+        objectElem = objectElem->GetNextElement("object");
       }
 
-      // Add a new shipment to the collection of shipments.
-      shipments.push_back(shipment);
+      // Add a new kit to the collection of kits.
+      kits.push_back(kit);
 
-      shipmentElem = shipmentElem->GetNextElement("shipment");
+      kitElem = kitElem->GetNextElement("kit");
     }
 
     // Add a new order.
-    ariac::Order order = {orderID, startTime, interruptOnUnwantedProducts, interruptOnWantedProducts, allowedTime, shipments, 0.0};
+    ariac::OrderID_t orderID = "order_" + std::to_string(orderCount++);
+    ariac::Order order = {orderID, startTime, interruptOnUnwantedParts, interruptOnWantedParts, allowedTime, kits, 0.0};
     this->dataPtr->ordersToAnnounce.push_back(order);
 
     orderElem = orderElem->GetNextElement("order");
@@ -445,14 +413,12 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
     }
   }
 
-  if (_sdf->HasElement("sensor_blackout"))
+  // Initialize ROS
+  this->dataPtr->rosnode.reset(new ros::NodeHandle(robotNamespace));
+
+  if(ros::console::set_logger_level(ROSCONSOLE_DEFAULT_NAME, ros::console::levels::Info))
   {
-    auto sensorBlackoutElem = _sdf->GetElement("sensor_blackout");
-    std::string sensorEnableTopic = sensorBlackoutElem->Get<std::string>("topic");
-    this->dataPtr->sensorBlackoutProductCount = sensorBlackoutElem->Get<int>("product_count");
-    this->dataPtr->sensorBlackoutDuration = sensorBlackoutElem->Get<double>("duration");
-    this->dataPtr->sensorBlackoutControlPub = 
-      this->dataPtr->node->Advertise<msgs::GzString>(sensorEnableTopic);
+    ros::console::notifyLoggerLevelsChanged();
   }
 
   // Publisher for announcing new orders.
@@ -464,45 +430,48 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
     std_msgs::String>(taskStateTopic, 1000);
 
   // Publisher for announcing the score of the game.
-  if (!this->dataPtr->competitionMode)
-  {
-    this->dataPtr->taskScorePub = this->dataPtr->rosnode->advertise<
-      std_msgs::Float32>(taskScoreTopic, 1000);
-  }
+  this->dataPtr->taskScorePub = this->dataPtr->rosnode->advertise<
+    std_msgs::Float32>(taskScoreTopic, 1000);
+
+  // Service for starting the competition.
+  this->dataPtr->compStartServiceServer =
+    this->dataPtr->rosnode->advertiseService(compStartServiceName,
+      &ROSAriacTaskManagerPlugin::HandleStartService, this);
 
   // Service for ending the competition.
   this->dataPtr->compEndServiceServer =
     this->dataPtr->rosnode->advertiseService(compEndServiceName,
       &ROSAriacTaskManagerPlugin::HandleEndService, this);
 
-  // Service for submitting shipping boxes for inspection.
-  this->dataPtr->submitShipmentServiceServer =
-    this->dataPtr->rosnode->advertiseService(submitShipmentServiceName,
-      &ROSAriacTaskManagerPlugin::HandleSubmitShipmentService, this);
+  // Service for submitting trays for inspection.
+  this->dataPtr->submitTrayServiceServer =
+    this->dataPtr->rosnode->advertiseService(submitTrayServiceName,
+      &ROSAriacTaskManagerPlugin::HandleSubmitTrayService, this);
 
   // Service for querying material storage locations.
-  if (!this->dataPtr->competitionMode)
-  {
-    this->dataPtr->getMaterialLocationsServiceServer =
-      this->dataPtr->rosnode->advertiseService(getMaterialLocationsServiceName,
-        &ROSAriacTaskManagerPlugin::HandleGetMaterialLocationsService, this);
-  }
+  this->dataPtr->getMaterialLocationsServiceServer =
+    this->dataPtr->rosnode->advertiseService(getMaterialLocationsServiceName,
+      &ROSAriacTaskManagerPlugin::HandleGetMaterialLocationsService, this);
 
-  // Publisher for the conveyor enable topic
-  this->dataPtr->conveyorEnablePub =
-    this->dataPtr->node->Advertise<msgs::GzString>(conveyorEnableTopic);
+  // Client for the conveyor control commands.
+  this->dataPtr->conveyorControlClient =
+    this->dataPtr->rosnode->serviceClient<osrf_gear::ConveyorBeltControl>(
+      conveyorControlTopic);
 
   // Timer for regularly publishing state/score.
   this->dataPtr->statusPubTimer =
     this->dataPtr->rosnode->createTimer(ros::Duration(0.1),
       &ROSAriacTaskManagerPlugin::PublishStatus, this);
 
+  // Initialize Gazebo transport.
+  this->dataPtr->node = transport::NodePtr(new transport::Node());
+  this->dataPtr->node->Init();
   this->dataPtr->populatePub =
     this->dataPtr->node->Advertise<msgs::GzString>(populationActivateTopic);
 
   // Initialize the game scorer.
-  this->dataPtr->shippingBoxInfoSub = this->dataPtr->rosnode->subscribe(
-    "/ariac/shipping_boxes", 10, &AriacScorer::OnShippingBoxInfoReceived, &this->dataPtr->ariacScorer);
+  this->dataPtr->trayInfoSub = this->dataPtr->rosnode->subscribe(
+    "/ariac/trays", 10, &AriacScorer::OnTrayInfoReceived, &this->dataPtr->ariacScorer);
   this->dataPtr->gripperStateSub = this->dataPtr->rosnode->subscribe(
     "/ariac/gripper/state", 10, &AriacScorer::OnGripperStateReceived,
     &this->dataPtr->ariacScorer);
@@ -518,19 +487,7 @@ void ROSAriacTaskManagerPlugin::Load(physics::WorldPtr _world,
 void ROSAriacTaskManagerPlugin::OnUpdate()
 {
   std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
-  auto currentSimTime = this->dataPtr->world->SimTime();
-
-  // Delay advertising the competition start service to avoid a crash.
-  // Sometimes if the competition is started before the world is fully loaded, it causes a crash.
-  // See https://bitbucket.org/osrf/ariac/issues/91
-  if (!this->dataPtr->compStartServiceServer && currentSimTime.Double() >= 5.0)
-  {
-    // Service for starting the competition.
-    this->dataPtr->compStartServiceServer =
-      this->dataPtr->rosnode->advertiseService(this->dataPtr->compStartServiceName,
-        &ROSAriacTaskManagerPlugin::HandleStartService, this);
-  }
-
+  auto currentSimTime = this->dataPtr->world->GetSimTime();
   if ((currentSimTime - this->dataPtr->lastSimTimePublish).Double() >= 1.0)
   {
     gzdbg << "Sim time: " << currentSimTime.Double() << std::endl;
@@ -549,7 +506,8 @@ void ROSAriacTaskManagerPlugin::OnUpdate()
     this->dataPtr->gameStartTime = currentSimTime;
     this->dataPtr->currentState = "go";
 
-    this->EnableConveyorBeltControl();
+    // TODO(dhood): only start the belt if there are belt parts specified
+    this->ControlConveyorBelt(100);
     this->PopulateConveyorBelt();
   }
   else if (this->dataPtr->currentState == "go")
@@ -557,9 +515,6 @@ void ROSAriacTaskManagerPlugin::OnUpdate()
 
     // Update the order manager.
     this->ProcessOrdersToAnnounce();
-
-    // Update the sensors if appropriate.
-    this->ProcessSensorBlackout();
 
     // Update the score.
     this->dataPtr->ariacScorer.Update(elapsedTime);
@@ -586,7 +541,7 @@ void ROSAriacTaskManagerPlugin::OnUpdate()
       {
         std::ostringstream logMessage;
         logMessage << "Order complete: " << orderID;
-        ROS_INFO_STREAM(logMessage.str().c_str());
+        ROS_ERROR_STREAM(("[INFO] " + logMessage.str()).c_str());
         gzdbg << logMessage.str() << std::endl;
         this->StopCurrentOrder();
       }
@@ -597,7 +552,7 @@ void ROSAriacTaskManagerPlugin::OnUpdate()
         {
           std::ostringstream logMessage;
           logMessage << "Order timed out: " << orderID;
-          ROS_INFO_STREAM(logMessage.str().c_str());
+          ROS_ERROR_STREAM(("[INFO] " + logMessage.str()).c_str());
           gzdbg << logMessage.str() << std::endl;
           this->StopCurrentOrder();
         }
@@ -622,22 +577,13 @@ void ROSAriacTaskManagerPlugin::OnUpdate()
     logMessage << "End of trial. Final score: " << \
       this->dataPtr->currentGameScore.total() << "\nScore breakdown:\n" << \
       this->dataPtr->currentGameScore;
-    ROS_INFO_STREAM(logMessage.str().c_str());
+    ROS_ERROR_STREAM(("[INFO] " + logMessage.str()).c_str());
     gzdbg << logMessage.str() << std::endl;
     this->dataPtr->currentState = "done";
 
     auto v = std::getenv("ARIAC_EXIT_ON_COMPLETION");
     if (v)
     {
-      // Gazebo will accumulate a number of state loggings before writing them to file.
-      // Request that the accumulated states are written now before we shutdown,
-      // otherwise the end of the state log may be cut off.
-      util::LogRecord::Instance()->Notify();
-      std::this_thread::sleep_for(std::chrono::seconds(2));
-
-      std::string logMessage = "Requesting that Gazebo shut down";
-      gzmsg << logMessage << std::endl;
-      ROS_INFO("%s", logMessage.c_str());
       msgs::ServerControl msg;
       msg.set_stop(true);
       this->dataPtr->serverControlPub->Publish(msg);
@@ -653,10 +599,7 @@ void ROSAriacTaskManagerPlugin::PublishStatus(const ros::TimerEvent&)
 {
   std_msgs::Float32 scoreMsg;
   scoreMsg.data = this->dataPtr->currentGameScore.total();
-  if (!this->dataPtr->competitionMode)
-  {
-    this->dataPtr->taskScorePub.publish(scoreMsg);
-  }
+  this->dataPtr->taskScorePub.publish(scoreMsg);
 
   std_msgs::String stateMsg;
   stateMsg.data = this->dataPtr->currentState;
@@ -670,88 +613,74 @@ void ROSAriacTaskManagerPlugin::ProcessOrdersToAnnounce()
     return;
 
   auto nextOrder = this->dataPtr->ordersToAnnounce.front();
-  bool interruptOnUnwantedProducts = nextOrder.interruptOnUnwantedProducts > 0;
-  bool interruptOnWantedProducts = nextOrder.interruptOnWantedProducts > 0;
+  bool interruptOnUnwantedParts = nextOrder.interruptOnUnwantedParts > 0;
+  bool interruptOnWantedParts = nextOrder.interruptOnWantedParts > 0;
   bool noActiveOrder = this->dataPtr->ordersInProgress.empty();
-  auto elapsed = this->dataPtr->world->SimTime() - this->dataPtr->gameStartTime;
+  auto elapsed = this->dataPtr->world->GetSimTime() - this->dataPtr->gameStartTime;
   bool announceNextOrder = false;
 
   // Check whether announce a new order from the list.
   // Announce next order if the appropriate amount of time has elapsed
   announceNextOrder |= elapsed.Double() >= nextOrder.startTime;
   // Announce next order if there is no active order and we are waiting to interrupt
-  announceNextOrder |= noActiveOrder && (interruptOnWantedProducts || interruptOnUnwantedProducts);
+  announceNextOrder |= noActiveOrder && (interruptOnWantedParts || interruptOnUnwantedParts);
 
-  int maxNumUnwantedProducts = 0;
-  int maxNumWantedProducts = 0;
+  int maxNumUnwantedParts = 0;
+  int maxNumWantedParts = 0;
   // Check if it's time to interrupt (skip if we're already interrupting anyway)
-  if (!announceNextOrder && (interruptOnWantedProducts || interruptOnUnwantedProducts))
+  if (!announceNextOrder && (interruptOnWantedParts || interruptOnUnwantedParts))
   {
-    // Check if the products in the shipping boxes are enough to interrupt the current order
+    // Check if the parts in the trays are enough to interrupt the current order
 
-    // Determine what products are in the next order
-    std::vector<std::string> productsInNextOrder;
-    for (const auto & shipment : nextOrder.shipments)
+    // Determine what parts are in the next order
+    std::vector<std::string> partsInNextOrder;
+    for (const auto & kit : nextOrder.kits)
     {
-      for (const auto & product : shipment.products)
+      for (const auto & part : kit.objects)
       {
-        productsInNextOrder.push_back(product.type);
+        partsInNextOrder.push_back(part.type);
       }
     }
 
-    // Check the shipping boxes for products from the pending order
-    std::vector<int> numUnwantedProductsInShippingBoxes;
-    std::vector<int> numWantedProductsInShippingBoxes;
-    for (const auto & shippingBox : this->dataPtr->ariacScorer.GetShippingBoxes())
+    // Check the trays for parts from the pending order
+    std::vector<int> numUnwantedPartsOnTrays;
+    std::vector<int> numWantedPartsOnTrays;
+    for (const auto & tray : this->dataPtr->ariacScorer.GetTrays())
     {
-      int numUnwantedProductsInShippingBox = 0;
-      int numWantedProductsInShippingBox = 0;
-      std::vector<std::string> productsInNextOrder_copy(productsInNextOrder);
-      for (const auto product : shippingBox.currentShipment.products)
+      int numUnwantedPartsOnTray = 0;
+      int numWantedPartsOnTray = 0;
+      std::vector<std::string> partsInNextOrder_copy(partsInNextOrder);
+      for (const auto part : tray.currentKit.objects)
       {
-        // Don't count faulty products, because they have to be removed anyway.
-        if (product.isFaulty)
+        // Don't count faulty parts, because they have to be removed anyway.
+        if (part.isFaulty)
         {
           continue;
         }
-        auto it = std::find(productsInNextOrder_copy.begin(), productsInNextOrder_copy.end(), product.type);
-        if (it == productsInNextOrder_copy.end())
+        auto it = std::find(partsInNextOrder_copy.begin(), partsInNextOrder_copy.end(), part.type);
+        if (it == partsInNextOrder_copy.end())
         {
-          numUnwantedProductsInShippingBox += 1;
+          numUnwantedPartsOnTray += 1;
         }
         else
         {
-          numWantedProductsInShippingBox += 1;
-          productsInNextOrder_copy.erase(it);
+          numWantedPartsOnTray += 1;
+          partsInNextOrder_copy.erase(it);
         }
       }
-      numUnwantedProductsInShippingBoxes.push_back(numUnwantedProductsInShippingBox);
-      numWantedProductsInShippingBoxes.push_back(numWantedProductsInShippingBox);
+      numUnwantedPartsOnTrays.push_back(numUnwantedPartsOnTray);
+      numWantedPartsOnTrays.push_back(numWantedPartsOnTray);
     }
-    maxNumUnwantedProducts = *std::max_element(numUnwantedProductsInShippingBoxes.begin(), numUnwantedProductsInShippingBoxes.end());
-    maxNumWantedProducts = *std::max_element(numWantedProductsInShippingBoxes.begin(), numWantedProductsInShippingBoxes.end());
+    maxNumUnwantedParts = *std::max_element(numUnwantedPartsOnTrays.begin(), numUnwantedPartsOnTrays.end());
+    maxNumWantedParts = *std::max_element(numWantedPartsOnTrays.begin(), numWantedPartsOnTrays.end());
 
-    // Announce next order if the appropriate number of wanted/unwanted products are detected
-    announceNextOrder |= interruptOnWantedProducts && (maxNumWantedProducts >= nextOrder.interruptOnWantedProducts);
-    announceNextOrder |= interruptOnUnwantedProducts && (maxNumUnwantedProducts >= nextOrder.interruptOnUnwantedProducts);
+    // Announce next order if the appropriate number of wanted/unwanted parts are detected
+    announceNextOrder |= interruptOnWantedParts && (maxNumWantedParts >= nextOrder.interruptOnWantedParts);
+    announceNextOrder |= interruptOnUnwantedParts && (maxNumUnwantedParts >= nextOrder.interruptOnUnwantedParts);
   }
 
   if (announceNextOrder)
   {
-    auto updateLocn = nextOrder.orderID.find("_update");
-    if (updateLocn != std::string::npos)
-    {
-      gzdbg << "Order to update: " << nextOrder.orderID << std::endl;
-      this->AnnounceOrder(nextOrder);
-
-      // Update the order the scorer's monitoring
-      gzdbg << "Updating order: " << nextOrder << std::endl;
-      nextOrder.orderID = nextOrder.orderID.substr(0, updateLocn);
-      this->dataPtr->ariacScorer.UpdateOrder(nextOrder);
-      this->dataPtr->ordersToAnnounce.erase(this->dataPtr->ordersToAnnounce.begin());
-      return;
-    }
-
     gzdbg << "New order to announce: " << nextOrder.orderID << std::endl;
 
     // Move order to the 'in process' stack
@@ -759,44 +688,6 @@ void ROSAriacTaskManagerPlugin::ProcessOrdersToAnnounce()
     this->dataPtr->ordersToAnnounce.erase(this->dataPtr->ordersToAnnounce.begin());
 
     this->AssignOrder(nextOrder);
-  }
-}
-
-
-/////////////////////////////////////////////////
-void ROSAriacTaskManagerPlugin::ProcessSensorBlackout()
-{
-  auto currentSimTime = this->dataPtr->world->SimTime();
-  if (this->dataPtr->sensorBlackoutProductCount > 0)
-  {
-    // Count total products in all boxes.
-    int totalProducts = 0;
-    for (const auto & shippingBox : this->dataPtr->ariacScorer.GetShippingBoxes())
-    {
-      totalProducts += shippingBox.currentShipment.products.size();
-    }
-    if (totalProducts >= this->dataPtr->sensorBlackoutProductCount)
-    {
-      gzdbg << "Triggering sensor blackout because " << totalProducts << " products detected." << std::endl;
-      gazebo::msgs::GzString activateMsg;
-      activateMsg.set_data("deactivate");
-      this->dataPtr->sensorBlackoutControlPub->Publish(activateMsg);
-      this->dataPtr->sensorBlackoutProductCount = -1;
-      this->dataPtr->sensorBlackoutStartTime = currentSimTime;
-      this->dataPtr->sensorBlackoutInProgress = true;
-    }
-  }
-  if (this->dataPtr->sensorBlackoutInProgress)
-  {
-    auto elapsedTime = (currentSimTime - this->dataPtr->sensorBlackoutStartTime).Double();
-    if (elapsedTime > this->dataPtr->sensorBlackoutDuration)
-    {
-      gzdbg << "Ending sensor blackout." << std::endl;
-      gazebo::msgs::GzString activateMsg;
-      activateMsg.set_data("activate");
-      this->dataPtr->sensorBlackoutControlPub->Publish(activateMsg);
-      this->dataPtr->sensorBlackoutInProgress = false;
-    }
   }
 }
 
@@ -836,17 +727,17 @@ bool ROSAriacTaskManagerPlugin::HandleEndService(
 }
 
 /////////////////////////////////////////////////
-bool ROSAriacTaskManagerPlugin::HandleSubmitShipmentService(
-  ros::ServiceEvent<osrf_gear::SubmitShipment::Request, osrf_gear::SubmitShipment::Response> & event)
+bool ROSAriacTaskManagerPlugin::HandleSubmitTrayService(
+  ros::ServiceEvent<osrf_gear::SubmitTray::Request, osrf_gear::SubmitTray::Response> & event)
 {
   std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
-  const osrf_gear::SubmitShipment::Request& req = event.getRequest();
-  osrf_gear::SubmitShipment::Response& res = event.getResponse();
+  const osrf_gear::SubmitTray::Request& req = event.getRequest();
+  osrf_gear::SubmitTray::Response& res = event.getResponse();
 
   const std::string& callerName = event.getCallerName();
-  gzdbg << "Submit shipment service called by: " << callerName << std::endl;
+  gzdbg << "Submit tray service called by: " << callerName << std::endl;
 
-  if (this->dataPtr->competitionMode && callerName.compare("/gazebo") != 0)
+  if (this->dataPtr->competitonMode && callerName.compare("/gazebo") != 0)
   {
     std::string errStr = "Competition mode is enabled so this service is not enabled.";
     gzerr << errStr << std::endl;
@@ -856,22 +747,22 @@ bool ROSAriacTaskManagerPlugin::HandleSubmitShipmentService(
   }
 
   if (this->dataPtr->currentState != "go") {
-    std::string errStr = "Competition is not running so shipping boxes cannot be submitted.";
+    std::string errStr = "Competition is not running so trays cannot be submitted.";
     gzerr << errStr << std::endl;
     ROS_ERROR_STREAM(errStr);
     return false;
   }
 
-  ariac::ShippingBox shippingBox;
-  gzdbg << "SubmitShipment request received for shipping box: " << req.shipping_box_id << std::endl;
-  if (!this->dataPtr->ariacScorer.GetShippingBoxById(req.shipping_box_id, shippingBox))
+  ariac::KitTray kitTray;
+  gzdbg << "SubmitTray request received for tray: " << req.tray_id << std::endl;
+  if (!this->dataPtr->ariacScorer.GetTrayById(req.tray_id, kitTray))
   {
     res.success = false;
     return true;
   }
-  shippingBox.currentShipment.shipmentType = req.shipment_type;
+  kitTray.currentKit.kitType = req.kit_type;
   res.success = true;
-  res.inspection_result = this->dataPtr->ariacScorer.SubmitShipment(shippingBox).total();
+  res.inspection_result = this->dataPtr->ariacScorer.SubmitTray(kitTray).total();
   gzdbg << "Inspection result: " << res.inspection_result << std::endl;
   return true;
 }
@@ -902,11 +793,26 @@ bool ROSAriacTaskManagerPlugin::HandleGetMaterialLocationsService(
 }
 
 /////////////////////////////////////////////////
-void ROSAriacTaskManagerPlugin::EnableConveyorBeltControl()
+void ROSAriacTaskManagerPlugin::ControlConveyorBelt(double power)
 {
-  gazebo::msgs::GzString msg;
-  msg.set_data("enabled");
-  this->dataPtr->conveyorEnablePub->Publish(msg);
+  gzdbg << "Control conveyor belt called.\n";
+
+  if (!this->dataPtr->conveyorControlClient.exists())
+  {
+    this->dataPtr->conveyorControlClient.waitForExistence();
+  }
+
+  // Make a service call to set the velocity of the belt
+  osrf_gear::ConveyorBeltState controlMsg;
+  controlMsg.power = power;
+  osrf_gear::ConveyorBeltControl srv;
+  srv.request.state = controlMsg;
+  this->dataPtr->conveyorControlClient.call(srv);
+  if (!srv.response.success) {
+    std::string errStr = "Failed to control conveyor.";
+    gzerr << errStr << std::endl;
+    ROS_ERROR_STREAM(errStr);
+  }
 }
 
 /////////////////////////////////////////////////
@@ -920,22 +826,17 @@ void ROSAriacTaskManagerPlugin::PopulateConveyorBelt()
 }
 
 /////////////////////////////////////////////////
-void ROSAriacTaskManagerPlugin::AnnounceOrder(const ariac::Order & order)
+void ROSAriacTaskManagerPlugin::AssignOrder(const ariac::Order & order)
 {
     // Publish the order to ROS topic
     std::ostringstream logMessage;
     logMessage << "Announcing order: " << order.orderID << std::endl;
-    ROS_INFO_STREAM(logMessage.str().c_str());
+    ROS_ERROR_STREAM(("[INFO] " + logMessage.str()).c_str());
     gzdbg << logMessage.str() << std::endl;
+
     osrf_gear::Order orderMsg;
     fillOrderMsg(order, orderMsg);
     this->dataPtr->orderPub.publish(orderMsg);
-}
-
-/////////////////////////////////////////////////
-void ROSAriacTaskManagerPlugin::AssignOrder(const ariac::Order & order)
-{
-    this->AnnounceOrder(order);
 
     // Assign the scorer the order to monitor
     gzdbg << "Assigning order: " << order << std::endl;

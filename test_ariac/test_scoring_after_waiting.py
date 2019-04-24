@@ -4,36 +4,34 @@ from __future__ import print_function
 
 import sys
 import time
+import unittest
 
+from test_example_node import ExampleNodeTester
+from ariac_example import ariac_example
+from std_msgs.msg import Float32
 import rospy
 import rostest
-from test_example_node import ExampleNodeTester
 
 
 class ScoringTester(ExampleNodeTester):
 
     def test(self):
-        expectedScore = float(sys.argv[1])
-        rospy.loginfo('Using expected score of: ' + str(expectedScore))
         self.prepare_tester()
 
-        # Starting the competition will cause products from the order to be spawned on shipping_box_0
+        # Starting the competition will cause parts from the order to be spawned on AGV1
         self._test_start_comp()
         time.sleep(1.0)
         self._test_order_reception()
 
-        # Sleep a long time to check that the shipping box is stable
+        # Sleep a long time to check that the tray is stable
         time.sleep(60)
 
-        # Submit the shipping box
-        self._test_submit_shipment()
+        # Submit the tray
+        self._test_agv_control()
         time.sleep(5.0)
 
         # Check the score
-        self.assertTrue(
-            self.current_comp_score == expectedScore,
-            'Something went wrong in the scoring. Expected score of ' + str(expectedScore) +
-            ' but received: ' + str(self.current_comp_score))
+        self._test_comp_end()
 
 
 if __name__ == '__main__':

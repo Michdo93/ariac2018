@@ -11,17 +11,15 @@ topics:
     num_publishers: 1
     num_subscribers: -1
 
-# TODO(dhood): understand why this went from 1 subscriber to 0 between 2017 and 2018
   - topic: /rosout
     type: rosgraph_msgs/Log
     num_publishers: -1
-    num_subscribers: 0
+    num_subscribers: 1
 
-# TODO(dhood): understand why this stopped appearing between 2017 and 2018
-#  - topic: /rosout_agg
-#    type: rosgraph_msgs/Log
-#    num_publishers: 1
-#    num_subscribers: -1
+  - topic: /rosout_agg
+    type: rosgraph_msgs/Log
+    num_publishers: 1
+    num_subscribers: -1
 
   - topic: /tf
     type: tf2_msgs/TFMessage
@@ -41,8 +39,8 @@ topics:
     num_publishers: 1
     num_subscribers: 0
 
-  - topic: /ariac/shipping_boxes
-    type: osrf_gear/ShippingBoxContents
+  - topic: /ariac/trays
+    type: osrf_gear/TrayContents
     num_publishers: 1
     num_subscribers: 1
 
@@ -56,6 +54,11 @@ topics:
     num_publishers: 1
     num_subscribers: 0
 
+  - topic: /ariac/current_score
+    type: std_msgs/Float32
+    num_publishers: 1
+    num_subscribers: 0
+
   - topic: /ariac/quality_control_sensor_1
     type: osrf_gear/LogicalCameraImage
     num_publishers: 1
@@ -63,16 +66,6 @@ topics:
 
   - topic: /ariac/quality_control_sensor_2
     type: osrf_gear/LogicalCameraImage
-    num_publishers: 1
-    num_subscribers: 0
-
-  - topic: /ariac/conveyor/state
-    type: osrf_gear/ConveyorBeltState
-    num_publishers: 1
-    num_subscribers: 0
-
-  - topic: /ariac/drone/state
-    type: std_msgs/String
     num_publishers: 1
     num_subscribers: 0
 
@@ -117,11 +110,6 @@ topics:
     num_publishers: 1
     num_subscribers: 0
 
-  - topic: /ariac/depth_camera_1
-    type: sensor_msgs/PointCloud
-    num_publishers: 1
-    num_subscribers: 0
-
   - topic: /ariac/logical_camera_1
     type: osrf_gear/LogicalCameraImage
     num_publishers: 1
@@ -147,14 +135,20 @@ services:
   - service: /ariac/start_competition
     type: std_srvs/Trigger
 
-  - service: /ariac/drone
-    type: osrf_gear/DroneControl
+  - service: /ariac/material_locations
+    type: osrf_gear/GetMaterialLocations
+
+  - service: /ariac/agv1
+    type: osrf_gear/AGVControl
+
+  - service: /ariac/agv2
+    type: osrf_gear/AGVControl
 
   - service: /ariac/end_competition
     type: std_srvs/Trigger
 
-  - service: /ariac/submit_shipment
-    type: osrf_gear/SubmitShipment
+  - service: /ariac/submit_tray
+    type: osrf_gear/SubmitTray
 
   - service: /ariac/conveyor/control
     type: osrf_gear/ConveyorBeltControl

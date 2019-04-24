@@ -19,9 +19,9 @@
 #include <string>
 
 #include <gazebo/common/Console.hh>
-#include <ignition/math/Pose3.hh>
-#include <ignition/math/Vector3.hh>
-#include <ignition/math/Quaternion.hh>
+#include <gazebo/math/Pose.hh>
+#include <gazebo/math/Vector3.hh>
+#include <gazebo/math/Quaternion.hh>
 
 #include "osrf_gear/AriacScorer.h"
 
@@ -62,9 +62,9 @@ void AriacScorer::Update(double timeStep)
 {
   boost::mutex::scoped_lock mutexLock(this->mutex);
 
-  if (this->isProductTravelling)
+  if (this->isPartTravelling)
   {
-    this->gameScore.productTravelTime += timeStep;
+    this->gameScore.partTravelTime += timeStep;
   }
 
   if (this->newOrderReceived)
@@ -84,7 +84,7 @@ void AriacScorer::Update(double timeStep)
   }
 
   this->newOrderReceived = false;
-  this->newShippingBoxInfoReceived = false;
+  this->newTrayInfoReceived = false;
 }
 
 /////////////////////////////////////////////////
@@ -96,194 +96,186 @@ bool AriacScorer::IsOrderComplete(const ariac::OrderID_t & orderID)
 }
 
 /////////////////////////////////////////////////
-std::vector<ariac::ShippingBox> AriacScorer::GetShippingBoxes()
+std::vector<ariac::KitTray> AriacScorer::GetTrays()
 {
   boost::mutex::scoped_lock mutexLock(this->mutex);
-  std::vector<ariac::ShippingBox> shippingBoxesVec;
-  for (auto const & item : this->shippingBoxes)
+  std::vector<ariac::KitTray> kitTraysVec;
+  for (auto const & item : this->kitTrays)
   {
-    shippingBoxesVec.push_back(item.second);
+    kitTraysVec.push_back(item.second);
   }
-  return shippingBoxesVec;
+  return kitTraysVec;
 }
 
 /////////////////////////////////////////////////
-bool AriacScorer::GetShippingBoxById(const ariac::ShippingBoxID_t & shippingBoxID, ariac::ShippingBox & shippingBox)
+bool AriacScorer::GetTrayById(const ariac::TrayID_t & trayID, ariac::KitTray & kitTray)
 {
   boost::mutex::scoped_lock mutexLock(this->mutex);
-  auto it = this->shippingBoxes.find(shippingBoxID);
-  if (it == this->shippingBoxes.end())
+  auto it = this->kitTrays.find(trayID);
+  if (it == this->kitTrays.end())
   {
-    gzwarn << "No known shipping box with ID: " << shippingBoxID << std::endl;
+    gzwarn << "No known tray with ID: " << trayID << std::endl;
     return false;
   }
-  shippingBox = it->second;
+  kitTray = it->second;
   return true;
 }
 
 /////////////////////////////////////////////////
-ariac::ShipmentScore AriacScorer::SubmitShipment(const ariac::ShippingBox & shippingBox)
+ariac::TrayScore AriacScorer::SubmitTray(const ariac::KitTray & tray)
 {
   boost::mutex::scoped_lock mutexLock(this->mutex);
-  ariac::ShipmentScore shipmentScore;
-  ariac::ShipmentType_t shipmentType = shippingBox.currentShipment.shipmentType;
+  ariac::TrayScore trayScore;
+  ariac::KitType_t kitType = tray.currentKit.kitType;
 
-  // Determine order and shipment the shipping box is from
+  // Determine order and kit the tray is from
   ariac::Order relevantOrder;
-  ariac::Shipment assignedShipment;
+  ariac::Kit assignedKit;
 
   for (const auto & order : this->ordersInProgress)
   {
-    auto it = find_if(order.shipments.begin(), order.shipments.end(),
-      [&shipmentType](const ariac::Shipment& shipment) {
-        return shipment.shipmentType == shipmentType;
+    auto it = find_if(order.kits.begin(), order.kits.end(),
+      [&kitType](const ariac::Kit& kit) {
+        return kit.kitType == kitType;
       });
-    if (it != order.shipments.end())
+    if (it != order.kits.end())
     {
-      assignedShipment = *it;
+      assignedKit = *it;
       relevantOrder = order;
       break;
     }
   }
 
-  // Ignore unknown shipping boxes
+  // Ignore unknown trays
   ariac::OrderID_t orderId = relevantOrder.orderID;
   if (orderId == "")
   {
-    gzdbg << "No known shipment type: " << shipmentType << std::endl;
-    gzdbg << "Known shipment types are: " << std::endl;
+    gzdbg << "No known kit type: " << kitType << std::endl;
+    gzdbg << "Known kit types are: " << std::endl;
     for (const ariac::Order & order : this->ordersInProgress)
     {
-      for (const ariac::Shipment & shipment : order.shipments)
+      for (const ariac::Kit & kit : order.kits)
       {
-        gzdbg << shipment.shipmentType << std::endl;
+        gzdbg << kit.kitType << std::endl;
       }
     }
-    return shipmentScore;
+    return trayScore;
   }
 
-  // Do not allow re-submission of shipping boxes - just return the existing score.
+  // Do not allow re-submission of trays - just return the existing score.
   auto relevantOrderScore = &this->gameScore.orderScores[orderId];
-  auto it = relevantOrderScore->shipmentScores.find(shipmentType);
-  if (it != relevantOrderScore->shipmentScores.end())
+  auto it = relevantOrderScore->trayScores.find(kitType);
+  if (it != relevantOrderScore->trayScores.end())
   {
-    shipmentScore = it->second;
-    if (shipmentScore.isSubmitted)
+    trayScore = it->second;
+    if (trayScore.isSubmitted)
     {
-      gzdbg << "Shipment already submitted, not rescoring: " << shipmentType << std::endl;
-      return shipmentScore;
+      gzdbg << "Kit already submitted, not rescoring: " << kitType << std::endl;
+      return trayScore;
     }
   }
 
-  // Evaluate the shipping box against the shipment it contains
-  shipmentScore = ScoreShippingBox(shippingBox, assignedShipment);
+  // Evaluate the tray against the kit it contains
+  trayScore = ScoreTray(tray, assignedKit);
 
-  // Mark the shipment as submitted
-  shipmentScore.isSubmitted = true;
+  // Mark the tray as submitted
+  trayScore.isSubmitted = true;
 
-  gzdbg << "Score from shipment '" << shippingBox.shippingBoxID << "': " << shipmentScore.total() << std::endl;
+  gzdbg << "Score from tray '" << tray.trayID << "': " << trayScore.total() << std::endl;
 
-  // Add the shipment to the game score
-  relevantOrderScore->shipmentScores[shipmentType] = shipmentScore;
+  // Add the tray to the game score
+  relevantOrderScore->trayScores[kitType] = trayScore;
 
-  return shipmentScore;
+  return trayScore;
 }
 
 /////////////////////////////////////////////////
-ariac::ShipmentScore AriacScorer::ScoreShippingBox(const ariac::ShippingBox & shippingBox, const ariac::Shipment & assignedShipment)
+ariac::TrayScore AriacScorer::ScoreTray(const ariac::KitTray & tray, const ariac::Kit & assignedKit)
 {
-  ariac::Shipment shipment = shippingBox.currentShipment;
-  ariac::ShipmentType_t shipmentType = shippingBox.currentShipment.shipmentType;
-  ariac::ShipmentScore score;
-  score.shipmentType = shipmentType;
-  gzdbg << "Scoring shipment: " << shipment << std::endl;
+  ariac::Kit kit = tray.currentKit;
+  ariac::KitType_t kitType = tray.currentKit.kitType;
+  ariac::TrayScore score;
+  score.trayID = kitType;
+  gzdbg << "Scoring kit: " << kit << std::endl;
 
-  auto numAssignedProducts = assignedShipment.products.size();
-  auto numCurrentProducts = shipment.products.size();
-  gzdbg << "Comparing the " << numAssignedProducts << " assigned products with the current " << \
-    numCurrentProducts << " products" << std::endl;
+  auto numAssignedObjects = assignedKit.objects.size();
+  auto numCurrentObjects = kit.objects.size();
+  gzdbg << "Comparing the " << numAssignedObjects << " assigned objects with the current " << \
+    numCurrentObjects << " objects" << std::endl;
 
-  // Count the number of each type of assigned product
-  std::map<std::string, unsigned int> assignedProductTypeCount, currentProductTypeCount;
-  for (const auto & obj : assignedShipment.products)
+  // Count the number of each type of assigned object
+  std::map<std::string, unsigned int> assignedObjectTypeCount, currentObjectTypeCount;
+  for (const auto & obj : assignedKit.objects)
   {
-    if (assignedProductTypeCount.find(obj.type) == assignedProductTypeCount.end())
+    if (assignedObjectTypeCount.find(obj.type) == assignedObjectTypeCount.end())
     {
-      assignedProductTypeCount[obj.type] = 0;
+      assignedObjectTypeCount[obj.type] = 0;
     }
-    assignedProductTypeCount[obj.type] += 1;
+    assignedObjectTypeCount[obj.type] += 1;
   }
 
-  gzdbg << "Checking product counts" << std::endl;
+  gzdbg << "Checking object counts" << std::endl;
 
-  bool assignedProductsMissing = false;
-  for (auto & value : assignedProductTypeCount)
+  bool assignedObjectsMissing = false;
+  for (auto & value : assignedObjectTypeCount)
   {
-    auto assignedProductType = value.first;
-    auto assignedProductCount = value.second;
-    auto currentProductCount =
-      std::count_if(shipment.products.begin(), shipment.products.end(),
-        [assignedProductType](ariac::Product k) {return !k.isFaulty && k.type == assignedProductType;});
-    gzdbg << "Found " << currentProductCount << \
-      " products of type '" << assignedProductType << "'" << std::endl;
-    score.productPresence +=
-      std::min(long(assignedProductCount), currentProductCount) * scoringParameters.productPresence;
-    if (currentProductCount < assignedProductCount)
+    auto assignedObjectType = value.first;
+    auto assignedObjectCount = value.second;
+    auto currentObjectCount =
+      std::count_if(kit.objects.begin(), kit.objects.end(),
+        [assignedObjectType](ariac::KitObject k) {return !k.isFaulty && k.type == assignedObjectType;});
+    gzdbg << "Found " << currentObjectCount << \
+      " objects of type '" << assignedObjectType << "'" << std::endl;
+    score.partPresence +=
+      std::min(long(assignedObjectCount), currentObjectCount) * scoringParameters.objectPresence;
+    if (currentObjectCount < assignedObjectCount)
     {
-      assignedProductsMissing = true;
+      assignedObjectsMissing = true;
     }
   }
-  if (!assignedProductsMissing && numCurrentProducts == numAssignedProducts)
+  if (!assignedObjectsMissing && numCurrentObjects == numAssignedObjects)
   {
-    gzdbg << "All products in shipment and no extra products detected." << std::endl;
-    score.allProductsBonus += scoringParameters.allProductsBonusFactor * numAssignedProducts;
+    gzdbg << "All objects on tray and no extra objects detected." << std::endl;
+    score.allPartsBonus += scoringParameters.allObjectsBonusFactor * numAssignedObjects;
   }
 
-  gzdbg << "Checking product poses" << std::endl;
-  // Keep track of which assigned products have already been 'matched' to one on the shippingBox.
-  // This is to prevent multiple products being close to a single target pose both scoring points.
-  std::vector<ariac::Product> remainingAssignedProducts(assignedShipment.products);
+  gzdbg << "Checking object poses" << std::endl;
+  // Keep track of which assigned objects have already been 'matched' to one on the tray.
+  // This is to prevent multiple objects being close to a single target pose both scoring points.
+  std::vector<ariac::KitObject> remainingAssignedObjects(assignedKit.objects);
 
-  for (const auto & currentProduct : shipment.products)
+  for (const auto & currentObject : kit.objects)
   {
-    for (auto it = remainingAssignedProducts.begin(); it != remainingAssignedProducts.end(); ++it)
+    for (auto it = remainingAssignedObjects.begin(); it != remainingAssignedObjects.end(); ++it)
     {
-      // Only check poses of products of the same type
-      auto assignedProduct = *it;
-      if (assignedProduct.type != currentProduct.type)
+      // Ignore faulty parts
+      if (currentObject.isFaulty)
         continue;
 
-      gzdbg << "\n\nEvaluating product of type '" << currentProduct.type << "'" << std::endl;
-
-      // Ignore faulty products
-      if (currentProduct.isFaulty)
-      {
-        gzdbg << "Skipping product because it is faulty" << std::endl;
+      // Only check poses of parts of the same type
+      auto assignedObject = *it;
+      if (assignedObject.type != currentObject.type)
         continue;
-      }
 
-      // Check the position of the product (ignoring orientation)
-      gzdbg << "Comparing pose '" << currentProduct.pose << \
-        "' with the assigned pose '" << assignedProduct.pose << "'" << std::endl;
-      ignition::math::Vector3d posnDiff(
-        currentProduct.pose.Pos().X() - assignedProduct.pose.Pos().X(),
-        currentProduct.pose.Pos().Y() - assignedProduct.pose.Pos().Y(),
+      // Check the position of the object (ignoring orientation)
+      gzdbg << "Comparing pose '" << currentObject.pose << \
+        "' with the assigned pose '" << assignedObject.pose << "'" << std::endl;
+      gazebo::math::Vector3 posnDiff(
+        currentObject.pose.pos.x - assignedObject.pose.pos.x,
+        currentObject.pose.pos.y - assignedObject.pose.pos.y,
         0);
-      gzdbg << "Position error: " << posnDiff.Length() << std::endl;
-      if (posnDiff.Length() > scoringParameters.distanceThresh)
-      {
-        gzdbg << "Skipping product because it is not in the correct position" << std::endl;
+      gzdbg << "Position error: " << posnDiff.GetLength() << std::endl;
+      if (posnDiff.GetLength() > scoringParameters.distanceThresh)
         continue;
-      }
-      gzdbg << "Product of type '" << currentProduct.type << \
+      gzdbg << "Object of type '" << currentObject.type << \
         "' in the correct position" << std::endl;
-      score.productPose += scoringParameters.productPosition;
+      score.partPose += scoringParameters.objectPosition;
 
-      // Check the orientation of the product.
-      ignition::math::Quaterniond objOrientation = currentProduct.pose.Rot();
-      ignition::math::Quaterniond orderOrientation = assignedProduct.pose.Rot();
+      // Check the orientation of the object.
+      gazebo::math::Quaternion objOrientation = currentObject.pose.rot;
+      gazebo::math::Quaternion orderOrientation = assignedObject.pose.rot;
 
-      // Filter products that aren't in the appropriate orientation (loosely).
+      // Filter objects that aren't in the appropriate orientation (loosely).
       // If the quaternions represent the same orientation, q1 = +-q2 => q1.dot(q2) = +-1
       double orientationDiff = objOrientation.Dot(orderOrientation);
       // TODO: this value can probably be derived using relationships between
@@ -292,37 +284,29 @@ ariac::ShipmentScore AriacScorer::ScoreShippingBox(const ariac::ShippingBox & sh
       gzdbg << "Cosine of angle between orientations (quaternion dot product): " << \
         orientationDiff << std::endl;
       if (std::abs(orientationDiff) < (1.0 - quaternionDiffThresh))
-      {
-        gzdbg << "Skipping product because it is not in the correct orientation (roughly)" << std::endl;
         continue;
-      }
 
       // Filter the yaw based on a threshold set in radians (more user-friendly).
-      double angleDiff = objOrientation.Yaw() - orderOrientation.Yaw();
+      double angleDiff = objOrientation.GetYaw() - orderOrientation.GetYaw();
       gzdbg << "Orientation error (yaw): " << std::abs(angleDiff) << \
         " (or " << std::abs(std::abs(angleDiff) - 2 * M_PI) << ")" << std::endl;
       if (std::abs(angleDiff) > scoringParameters.orientationThresh)
-      {
         // Account for wrapping in angles. E.g. -pi compared with pi should "pass".
         if (std::abs(std::abs(angleDiff) - 2 * M_PI) > scoringParameters.orientationThresh)
-        {
-          gzdbg << "Skipping product because it is not in the correct orientation" << std::endl;
           continue;
-        }
-      }
 
-      gzdbg << "Product of type '" << currentProduct.type << \
+      gzdbg << "Object of type '" << currentObject.type << \
         "' in the correct orientation" << std::endl;
-      score.productPose += scoringParameters.productOrientation;
+      score.partPose += scoringParameters.objectOrientation;
 
       // Once a match is found, don't permit it to be matched again
-      remainingAssignedProducts.erase(it);
+      remainingAssignedObjects.erase(it);
       break;
     }
   }
 
-  // Check if all assigned products have been matched to one in the shipping box
-  if (remainingAssignedProducts.empty())
+  // Check if all assigned objects have been matched to one on the tray
+  if (remainingAssignedObjects.empty())
   {
     score.isComplete = true;
   }
@@ -331,27 +315,27 @@ ariac::ShipmentScore AriacScorer::ScoreShippingBox(const ariac::ShippingBox & sh
 }
 
 /////////////////////////////////////////////////
-void AriacScorer::OnShippingBoxInfoReceived(const osrf_gear::ShippingBoxContents::ConstPtr & shippingBoxMsg)
+void AriacScorer::OnTrayInfoReceived(const osrf_gear::TrayContents::ConstPtr & trayMsg)
 {
   boost::mutex::scoped_lock mutexLock(this->mutex);
 
-  // Get the ID of the shipping box that the message is from.
-  std::string shippingBoxID = shippingBoxMsg->shipping_box;
+  // Get the ID of the tray that the message is from.
+  std::string trayID = trayMsg->tray;
 
-  if (this->shippingBoxes.find(shippingBoxID) == this->shippingBoxes.end())
+  if (this->kitTrays.find(trayID) == this->kitTrays.end())
   {
-    // This is the first time we've heard from this shipping box: initialize it.
-    this->shippingBoxes[shippingBoxID] = ariac::ShippingBox(shippingBoxID);
+    // This is the first time we've heard from this tray: initialize it.
+    this->kitTrays[trayID] = ariac::KitTray(trayID);
   }
 
-  // Update the state of the shippingBox.
+  // Update the state of the tray.
   // TODO: this should be moved outside of the callback
-  // Do this even if the shipment isn't product of the current order because maybe it
-  // will be product of future orders.
-  this->newShippingBoxInfoReceived = true;
-  ariac::Shipment shipmentState;
-  FillShipmentFromMsg(shippingBoxMsg, shipmentState);
-  this->shippingBoxes[shippingBoxID].UpdateShipmentState(shipmentState);
+  // Do this even if the tray isn't part of the current order because maybe it
+  // will be part of future orders.
+  this->newTrayInfoReceived = true;
+  ariac::Kit kitState;
+  FillKitFromMsg(trayMsg, kitState);
+  this->kitTrays[trayID].UpdateKitState(kitState);
 }
 
 /////////////////////////////////////////////////
@@ -363,13 +347,13 @@ void AriacScorer::OnOrderReceived(const osrf_gear::Order::ConstPtr & orderMsg)
 
   ariac::Order order;
   order.orderID = orderMsg->order_id;
-  // Initialize the name of each of the expected shipments.
-  for (const auto & shipmentMsg : orderMsg->shipments)
+  // Initialize the name of each of the expected kits.
+  for (const auto & kitMsg : orderMsg->kits)
   {
-    ariac::ShipmentType_t shipmentType = shipmentMsg.shipment_type;
-    ariac::Shipment assignedShipment;
-    FillShipmentFromMsg(shipmentMsg, assignedShipment);
-    order.shipments.push_back(assignedShipment);
+    ariac::KitType_t kitType = kitMsg.kit_type;
+    ariac::Kit assignedKit;
+    FillKitFromMsg(kitMsg, assignedKit);
+    order.kits.push_back(assignedKit);
   }
   this->newOrder = order;
 }
@@ -385,35 +369,16 @@ void AriacScorer::AssignOrder(const ariac::Order & order)
     // This is a previously unseen order: start scoring from scratch
     auto orderScore = ariac::OrderScore();
     orderScore.orderID = orderID;
-    for (auto const & shipment : order.shipments)
+    for (auto const & kit : order.kits)
     {
-      auto shipmentScore = ariac::ShipmentScore();
-      shipmentScore.shipmentType = shipment.shipmentType;
-      orderScore.shipmentScores[shipment.shipmentType] = shipmentScore;
+      auto trayScore = ariac::TrayScore();
+      trayScore.trayID = kit.kitType;
+      orderScore.trayScores[kit.kitType] = trayScore;
     }
     this->gameScore.orderScores[orderID] = orderScore;
   }
 
   this->ordersInProgress.push_back(order);
-}
-
-/////////////////////////////////////////////////
-void AriacScorer::UpdateOrder(const ariac::Order & order)
-{
-  boost::mutex::scoped_lock mutexLock(this->mutex);
-  gzdbg << "Updated order: " << order << std::endl;
-  ariac::OrderID_t orderID = order.orderID;
-  auto it = find_if(this->ordersInProgress.begin(), this->ordersInProgress.end(),
-      [&orderID](const ariac::Order& o) {
-        return o.orderID == orderID;
-      });
-  if (it == this->ordersInProgress.end())
-  {
-    gzerr << "No order with ID: " << orderID << std::endl;
-    return;
-  }
-  // TODO: re-evaluating any existing score.
-  *it = order;
 }
 
 /////////////////////////////////////////////////
@@ -428,13 +393,13 @@ ariac::OrderScore AriacScorer::UnassignOrder(const ariac::OrderID_t & orderID)
       });
   if (it1 == this->ordersInProgress.end())
   {
-    gzerr << "No order with ID: " << orderID << std::endl;
+    gzdbg << "No order with ID: " << orderID << std::endl;
     return orderScore;
   }
   auto it = this->gameScore.orderScores.find(orderID);
   if (it == this->gameScore.orderScores.end())
   {
-    gzerr << "No order score with ID: " << orderID << std::endl;
+    gzdbg << "No order score with ID: " << orderID << std::endl;
     return orderScore;
   }
   orderScore = it->second;
@@ -444,38 +409,38 @@ ariac::OrderScore AriacScorer::UnassignOrder(const ariac::OrderID_t & orderID)
 }
 
 /////////////////////////////////////////////////
-void AriacScorer::FillShipmentFromMsg(const osrf_gear::ShippingBoxContents::ConstPtr &shippingBoxMsg, ariac::Shipment &shipment)
+void AriacScorer::FillKitFromMsg(const osrf_gear::TrayContents::ConstPtr &trayMsg, ariac::Kit &kit)
 {
-  shipment.products.clear();
-  for (const auto & objMsg : shippingBoxMsg->products)
+  kit.objects.clear();
+  for (const auto & objMsg : trayMsg->objects)
   {
-    ariac::Product obj;
+    ariac::KitObject obj;
     obj.type = ariac::DetermineModelType(objMsg.type);
     obj.isFaulty = objMsg.is_faulty;
     geometry_msgs::Point p = objMsg.pose.position;
     geometry_msgs::Quaternion o = objMsg.pose.orientation;
-    ignition::math::Vector3d objPosition(p.x, p.y, p.z);
-    ignition::math::Quaterniond objOrientation(o.w, o.x, o.y, o.z);
+    gazebo::math::Vector3 objPosition(p.x, p.y, p.z);
+    gazebo::math::Quaternion objOrientation(o.w, o.x, o.y, o.z);
     objOrientation.Normalize();
-    obj.pose = ignition::math::Pose3d(objPosition, objOrientation);
-    shipment.products.push_back(obj);
+    obj.pose = gazebo::math::Pose(objPosition, objOrientation);
+    kit.objects.push_back(obj);
   }
 }
 
 /////////////////////////////////////////////////
-void AriacScorer::FillShipmentFromMsg(const osrf_gear::Shipment &shipmentMsg, ariac::Shipment &shipment)
+void AriacScorer::FillKitFromMsg(const osrf_gear::Kit &kitMsg, ariac::Kit &kit)
 {
-  shipment.products.clear();
-  for (const auto & objMsg : shipmentMsg.products)
+  kit.objects.clear();
+  for (const auto & objMsg : kitMsg.objects)
   {
-    ariac::Product obj;
+    ariac::KitObject obj;
     obj.type = ariac::DetermineModelType(objMsg.type);
     geometry_msgs::Point p = objMsg.pose.position;
     geometry_msgs::Quaternion o = objMsg.pose.orientation;
-    ignition::math::Vector3d objPosition(p.x, p.y, p.z);
-    ignition::math::Quaterniond objOrientation(o.w, o.x, o.y, o.z);
-    obj.pose = ignition::math::Pose3d(objPosition, objOrientation);
-    shipment.products.push_back(obj);
+    gazebo::math::Vector3 objPosition(p.x, p.y, p.z);
+    gazebo::math::Quaternion objOrientation(o.w, o.x, o.y, o.z);
+    obj.pose = gazebo::math::Pose(objPosition, objOrientation);
+    kit.objects.push_back(obj);
   }
 }
 
@@ -483,5 +448,5 @@ void AriacScorer::FillShipmentFromMsg(const osrf_gear::Shipment &shipmentMsg, ar
 void AriacScorer::OnGripperStateReceived(const osrf_gear::VacuumGripperState &stateMsg)
 {
   boost::mutex::scoped_lock mutexLock(this->mutex);
-  this->isProductTravelling = stateMsg.enabled && stateMsg.attached;
+  this->isPartTravelling = stateMsg.enabled && stateMsg.attached;
 }

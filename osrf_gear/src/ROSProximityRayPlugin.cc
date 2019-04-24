@@ -79,7 +79,7 @@ void ROSProximityRayPlugin::Load(sensors::SensorPtr _parent, sdf::ElementPtr _sd
 
   // Initialize the publishers
   this->statePub = this->rosnode->advertise<osrf_gear::Proximity>(
-    this->stateTopic, 1, false);
+    this->stateTopic, 1, true);
   this->stateChangePub = this->rosnode->advertise<osrf_gear::Proximity>(
     this->stateChangeTopic, 1, true);
 
@@ -94,7 +94,7 @@ void ROSProximityRayPlugin::Load(sensors::SensorPtr _parent, sdf::ElementPtr _sd
 // Update the controller
 void ROSProximityRayPlugin::OnNewLaserScans()
 {
-  auto now = this->world->SimTime();
+  auto now = this->world->GetSimTime();
   bool stateChanged = this->ProcessScan();
   this->state_msg.header.stamp.sec = now.sec;
   this->state_msg.header.stamp.nsec = now.nsec;

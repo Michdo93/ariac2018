@@ -23,7 +23,7 @@
 #include <gazebo/common/Assert.hh>
 #include <gazebo/common/Console.hh>
 #include <gazebo/common/Events.hh>
-#include <ignition/math/Pose3.hh>
+#include <gazebo/math/Pose.hh>
 #include <gazebo/msgs/gz_string.pb.h>
 #include <gazebo/physics/Link.hh>
 #include <gazebo/physics/Model.hh>
@@ -78,7 +78,7 @@ namespace gazebo
               public: std::string type;
 
               /// \brief Pose in which the object should be placed.
-              public: ignition::math::Pose3d pose;
+              public: math::Pose pose;
             };
 
     /// \brief Collection of objects to be spawned.
@@ -123,18 +123,9 @@ namespace gazebo
     /// update rate is disabled. The plugin will execute at the physics rate.
     public: double updateRate = -1;
 
-    /// \brief Equivalent time since last object spawning, taking rate modifier into account.
-    public: double elapsedEquivalentTime = 0.0;
-
     /// \brief Rate modifier of the populating: 1.0 will populate at the standard rate,
     /// other values will scale the populating frequency.
-    public: double rateModifier;
-
-    /// \brief Object names will be prefixed by plugin name if True.
-    public: bool prefixObjectNames = true;
-
-    /// \brief Id of first object to teleport.
-    public: int startIndex = 0;
+    public: double rateModifier = 1.0;
 
     /// \brief Last time (sim time) that the plugin was updated.
     public: gazebo::common::Time lastUpdateTime;
@@ -176,16 +167,6 @@ void PopulationPlugin::Load(physics::WorldPtr _world, sdf::ElementPtr _sdf)
   {
     sdf::ElementPtr loopElem = _sdf->GetElement("loop_forever");
     this->dataPtr->loopForever = loopElem->Get<bool>();
-  }
-
-  if (_sdf->HasElement("start_index"))
-  {
-    this->dataPtr->startIndex = _sdf->Get<int>("start_index");
-  }
-
-  if (_sdf->HasElement("prefix_object_names"))
-  {
-    this->dataPtr->prefixObjectNames = _sdf->Get<bool>("prefix_object_names");
   }
 
   if (_sdf->HasElement("frame"))
@@ -239,11 +220,11 @@ void PopulationPlugin::Load(physics::WorldPtr _world, sdf::ElementPtr _sdf)
     std::string type = typeElement->Get<std::string>();
 
     // Parse the object pose (optional).
-    ignition::math::Pose3d pose;
+    math::Pose pose;
     if (objectElem->HasElement("pose"))
     {
       sdf::ElementPtr poseElement = objectElem->GetElement("pose");
-      pose = poseElement->Get<ignition::math::Pose3d>();
+      pose = poseElement->Get<math::Pose>();
     }
 
     // Add the object to the collection.
@@ -281,11 +262,6 @@ void PopulationPlugin::Load(physics::WorldPtr _world, sdf::ElementPtr _sdf)
     this->dataPtr->rateModifierSub = this->dataPtr->node->Subscribe(
         _sdf->Get<std::string>("rate_modifier_topic"),
         &PopulationPlugin::OnRateModification, this);
-    this->dataPtr->rateModifier = 0.0;
-  }
-  else
-  {
-    this->dataPtr->rateModifier = 1.0;
   }
 
   this->dataPtr->connection = event::Events::ConnectWorldUpdateEnd(
@@ -322,7 +298,6 @@ void PopulationPlugin::Resume()
 void PopulationPlugin::Restart()
 {
   this->dataPtr->enabled = true;
-  this->dataPtr->elapsedEquivalentTime = 0;
   this->dataPtr->startTime = this->dataPtr->world->GetSimTime();
   this->dataPtr->objects = this->dataPtr->initialObjects;
 
@@ -342,51 +317,35 @@ void PopulationPlugin::OnUpdate()
   this->Publish();
 
   if (!this->dataPtr->enabled)
-  {
-    this->dataPtr->lastUpdateTime = this->dataPtr->world->GetSimTime();
     return;
-  }
 
   if (this->dataPtr->objects.empty())
   {
     if (this->dataPtr->loopForever)
-    {
       this->Restart();
-    }
     else
-    {
-      this->dataPtr->lastUpdateTime = this->dataPtr->world->GetSimTime();
       return;
-    }
   }
 
   // Check whether spawn a new object from the list.
-  auto elapsedTime = this->dataPtr->world->GetSimTime() - this->dataPtr->lastUpdateTime;
-  // The rate modifier has the effect of slowing down sim time in this plugin.
-  // If the rate modifier is 0.5, we will wait for twice as much time before spawning a new object.
-  this->dataPtr->elapsedEquivalentTime += elapsedTime.Double() * this->dataPtr->rateModifier;
-  if (this->dataPtr->elapsedEquivalentTime >= this->dataPtr->objects.front().time)
+  auto elapsed = this->dataPtr->world->GetSimTime() - this->dataPtr->startTime;
+  if (elapsed.Double() * this->dataPtr->rateModifier >= this->dataPtr->objects.front().time)
   {
     auto obj = this->dataPtr->objects.front();
     if (this->dataPtr->frame)
     {
-      auto framePose = this->dataPtr->frame->GetWorldPose();//.Ign();
+      auto framePose = this->dataPtr->frame->GetWorldPose().Ign();
       ignition::math::Matrix4d transMat(framePose);
-      ignition::math::Matrix4d pose_local(obj.pose);//.Ign());
+      ignition::math::Matrix4d pose_local(obj.pose.Ign());
       obj.pose = (transMat * pose_local).Pose();
     }
-
-    std::string modelName = obj.type;
-    if (this->dataPtr->prefixObjectNames)
-    {
-      modelName = this->GetHandle() + "|" + modelName;
-    }
+    std::string modelName = this->GetHandle() + "|" + obj.type;
 
     // Get a new index for the object.
     if (this->dataPtr->objectCounter.find(obj.type) ==
         this->dataPtr->objectCounter.end())
     {
-      this->dataPtr->objectCounter[obj.type] = this->dataPtr->startIndex;
+      this->dataPtr->objectCounter[obj.type] = 0;
     }
     else
     {
@@ -395,21 +354,19 @@ void PopulationPlugin::OnUpdate()
     int index = this->dataPtr->objectCounter[obj.type];
 
     // Get a unique name for the object.
-    modelName += "_" + std::to_string(index);
-    auto modelPtr = this->dataPtr->world->GetModelByName(modelName);
+    modelName += "_clone_" + std::to_string(index);
+    auto modelPtr = this->dataPtr->world->GetModel(modelName);
     if (modelPtr)
     {
       // Move it to the target pose.
       modelPtr->SetWorldPose(obj.pose);
-      modelPtr->SetLinearVel(ignition::math::Vector3d::Zero);
-      modelPtr->SetLinearAccel(ignition::math::Vector3d::Zero);
+      modelPtr->SetLinearVel(math::Vector3::Zero);
+      modelPtr->SetLinearAccel(math::Vector3::Zero);
       gzdbg << "Object [" << modelName << "] on belt" << std::endl;
     }
 
     this->dataPtr->objects.erase(this->dataPtr->objects.begin());
-    this->dataPtr->elapsedEquivalentTime = 0.0;
   }
-    this->dataPtr->lastUpdateTime = this->dataPtr->world->GetSimTime();
 }
 
 /////////////////////////////////////////////////
@@ -459,11 +416,11 @@ void PopulationPlugin::Publish() const
 /////////////////////////////////////////////////
 bool PopulationPlugin::TimeToExecute()
 {
-  gazebo::common::Time curTime = this->dataPtr->world->GetSimTime();
   // We're using a custom update rate.
   if (this->dataPtr->updateRate <= 0)
     return true;
 
+  gazebo::common::Time curTime = this->dataPtr->world->GetSimTime();
   auto dt = (curTime - this->dataPtr->lastUpdateTime).Double();
   if (dt < 0)
   {
@@ -476,5 +433,6 @@ bool PopulationPlugin::TimeToExecute()
   if (dt < (1.0 / this->dataPtr->updateRate))
     return false;
 
+  this->dataPtr->lastUpdateTime = curTime;
   return true;
 }

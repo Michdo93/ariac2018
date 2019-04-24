@@ -32,8 +32,7 @@ SideContactPlugin::SideContactPlugin() : ModelPlugin()
 /////////////////////////////////////////////////
 SideContactPlugin::~SideContactPlugin()
 {
-  //event::Events::DisconnectWorldUpdateBegin(this->updateConnection);
-  updateConnection->~Connection();
+  event::Events::DisconnectWorldUpdateBegin(this->updateConnection);
   this->parentSensor.reset();
   this->world.reset();
 }
@@ -81,7 +80,6 @@ void SideContactPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   }
   gzdbg << "[" << this->model->GetName() << "] Watching collisions on: " << this->collisionName << "\n";
 
-  /* this is not used anymore
   if (_sdf->HasElement("contact_side_normal"))
   {
     this->sideNormal = _sdf->Get<ignition::math::Vector3d>("contact_side_normal");
@@ -90,7 +88,6 @@ void SideContactPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   {
     this->sideNormal = ignition::math::Vector3d(0, 0, 1);
   }
-  */
 
   if (_sdf->HasElement("update_rate"))
   {
@@ -209,17 +206,11 @@ void SideContactPlugin::CalculateContactingModels()
 void SideContactPlugin::ClearContactingModels()
 {
   boost::mutex::scoped_lock lock(this->mutex);
-
-  // Static because multiple plugin instances may exist, and we want them to share the state
-  static int index = 0;
-
   for (auto model : this->contactingModels)
   {
     gzdbg << "Teleporting model: " << model->GetScopedName() << std::endl;
-    model->SetAutoDisable(true);
     model->SetGravityMode(true);
-    model->SetStatic(true);
-    model->SetWorldPose(ignition::math::Pose3d(0 + 0.25*index++, 0, -5, 0, 0, 0));
+    model->SetWorldPose(math::Pose(0, 0, -1, 0, 0, 0));
   }
 }
 

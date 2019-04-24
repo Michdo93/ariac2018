@@ -21,20 +21,20 @@ class GripperTester(ExampleNodeTester):
         # Pre-defined initial pose because sometimes the arm starts "droopy"
         self._send_arm_to_initial_pose()
 
-        # Pre-defined pose that puts the gripper in contact with a product.
-        self._send_arm_to_product()
+        # Pre-defined pose that puts the gripper in contact with a part.
+        self._send_arm_to_part()
 
-        # Enable the gripper so that it picks up the product.
+        # Enable the gripper so that it picks up the part.
         self._test_enable_gripper()
 
-        # Move the product over the shipping box using a pre-defined sequence of poses.
-        self._send_arm_to_shipping_box()
+        # Move the part over the tray using a pre-defined sequence of poses.
+        self._send_arm_to_tray()
         self.assertTrue(
             self.comp_class.current_gripper_state.enabled, 'Gripper no longer enabled')
         self.assertTrue(
-            self.comp_class.current_gripper_state.attached, 'Product no longer attached')
+            self.comp_class.current_gripper_state.attached, 'Part no longer attached')
 
-        # Disable the gripper so that it drops the product.
+        # Disable the gripper so that it drops the part.
         self._test_disable_gripper()
 
         time.sleep(1.0)
@@ -46,7 +46,7 @@ class GripperTester(ExampleNodeTester):
         self.assertTrue(
             self.comp_class.current_gripper_state.enabled, 'Gripper not successfully enabled')
         self.assertTrue(
-            self.comp_class.current_gripper_state.attached, 'Product not successfully attached')
+            self.comp_class.current_gripper_state.attached, 'Part not successfully attached')
 
     def _enable_gripper(self):
         success = ariac_example.control_gripper(True)
@@ -60,30 +60,24 @@ class GripperTester(ExampleNodeTester):
         self.assertFalse(
             self.comp_class.current_gripper_state.enabled, 'Gripper not successfully disabled')
         self.assertFalse(
-            self.comp_class.current_gripper_state.attached, 'Product not successfully dettached')
+            self.comp_class.current_gripper_state.attached, 'Part not successfully dettached')
 
     def _disable_gripper(self):
         success = ariac_example.control_gripper(False)
         time.sleep(0.5)
         return success
 
-    def _send_arm_to_product(self):
-        trajectory = [
-            [-1.272, -1.102, 0.050, 1.112, -1.329, 1.360, 0.902, -0.663],
-            [0.444, -1.885, -1.726, 1.945, -0.941, 1.754, -2.380, -0.018],
-            [0.025, -1.484, -2.085, 0.046, -1.041, 1.317, -2.134, 0.259],
-            [0.100, -1.751, -2.046, 0.010, -1.11, 1.312, -2.088, 0.190],
-        ]
-        for positions in trajectory:
-            self.comp_class.send_arm_to_state(positions)
-            time.sleep(1.5)
+    def _send_arm_to_part(self):
+        positions = [1.85, 0.35, -0.38, 2.76, 3.67, -1.51, 0.0]
+        self.comp_class.send_arm_to_state(positions)
+        time.sleep(1.5)
 
-    def _send_arm_to_shipping_box(self):
+    def _send_arm_to_tray(self):
         trajectory = [
-            [0.216, -1.672, -2.10, 0.584, -1.140, 1.574, -2.380, 0.150],
-            [0.678, -2.060, -2.031, 1.876, -1.107, 1.914, -3.020, 0.294],
-            [1.601, -1.893, -2.465, 0.800, -0.893, 1.919, -2.572, 0.887],
-            [2.795, -2.009, -2.316, 0.556, -0.746, 1.745, -1.215, 0.206],
+            [1.76, 0.28, -1.38, 2.76, 3.27, -1.51, 0.0],
+            [1.76, 0.38, -1.38, 1.5, 3.27, -1.51, 0.0],
+            [1.76, 2.06, -1.38, 1.5, 3.27, -1.51, 0.0],
+            [1.76, 2.06, -0.63, 1.5, 3.27, -1.51, 0.0],
         ]
         for positions in trajectory:
             self.comp_class.send_arm_to_state(positions)

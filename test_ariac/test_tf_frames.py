@@ -5,15 +5,15 @@ from __future__ import print_function
 import sys
 import time
 
-import geometry_msgs.msg
+from test_example_node import ExampleNodeTester
 import rospy
 import rostest
-from test_example_node import ExampleNodeTester
 
+import geometry_msgs.msg
 import tf
-import tf2_geometry_msgs  # noqa
 import tf2_py as tf2
 import tf2_ros
+import tf2_geometry_msgs  # import support for transforming geometry_msgs stamped msgs
 
 
 class TfTester(ExampleNodeTester):
@@ -21,55 +21,64 @@ class TfTester(ExampleNodeTester):
     def test(self):
         self.prepare_tester()
 
-        self.prepare_tf()
-
-        self._test_shipping_box_pose()
-        self._test_logical_camera_products()
-        self._test_faulty_products()
-
-    def prepare_tf(self):
-        self.camera_above_box0 = 'logical_camera_above_box0'
         self.tfBuffer = tf2_ros.Buffer()
         self.listener = tf2_ros.TransformListener(self.tfBuffer)
 
-    def _test_shipping_box_pose(self):
+        self.camera_above_agv1 = 'logical_camera_2'
+        self.camera_above_agv2 = 'logical_camera_3'
+        self._test_agv_pose()
+        self._test_tray_pose()
+        self._test_logical_camera_parts()
+        self._test_faulty_parts()
+
+    def _test_agv_pose(self):
         self._test_pose(
-            [0.56, 0.9, 0.58],
-            tf.transformations.quaternion_from_euler(0, 0, 0),
-            self.camera_above_box0 + '_shipping_box_0_frame'
+            [0.3, 3.3, 0.0],
+            tf.transformations.quaternion_from_euler(0, 0, 3.1415),
+            self.camera_above_agv1 + '_agv1_frame'
         )
 
-    def _test_logical_camera_products(self):
+        self._test_pose(
+            [0.3, -3.3, 0.0],
+            tf.transformations.quaternion_from_euler(0, 0, 0),
+            self.camera_above_agv2 + '_agv2_frame'
+        )
+
+    def _test_tray_pose(self):
+        self._test_pose(
+            [0.3, 3.15, 0.75],
+            tf.transformations.quaternion_from_euler(0, 0, 3.1415),
+            self.camera_above_agv1 + '_kit_tray_1_frame'
+        )
+        self._test_pose(
+            [0.3, -3.15, 0.75],
+            tf.transformations.quaternion_from_euler(0, 0, 0),
+            self.camera_above_agv2 + '_kit_tray_2_frame'
+        )
+
+    def _test_logical_camera_parts(self):
         self._test_pose(
             [0.1, -0.2, 0.0],
             tf.transformations.quaternion_from_euler(0, 0, 0),
-            self.camera_above_box0 + '_piston_rod_part_1_frame',
-            self.camera_above_box0 + '_shipping_box_0_frame'
+            self.camera_above_agv1 + '_piston_rod_part_1_frame',
+            self.camera_above_agv1 + '_kit_tray_1_frame'
         )
 
-    def _test_faulty_products(self):
+    def _test_faulty_parts(self):
         quality_control_sensor = 'quality_control_sensor_1'
-        # This product is faulty and should be reported as such in an anonymized way.
+        # This part is faulty and should be reported as such.
         self._test_pose(
             [0.1, -0.2, 0.0], tf.transformations.quaternion_from_euler(0, 0, 0),
-            quality_control_sensor + '_model_1_frame',
-            self.camera_above_box0 + '_shipping_box_0_frame'
+            quality_control_sensor + '_piston_rod_part_1_frame',
+            self.camera_above_agv1 + '_kit_tray_1_frame'
         )
 
-        # The model type should not be used in the name anymore (now anonymized).
+        # This part is not faulty and should not be found by TF.
         with self.assertRaises(tf2.LookupException):
             self._test_pose(
                 [0.1, -0.2, 0.0], tf.transformations.quaternion_from_euler(0, 0, 0),
-                quality_control_sensor + '_piston_rod_part_1_frame',
-                self.camera_above_box0 + '_shipping_box_0_frame'
-            )
-
-        # This product is not faulty and should not be found by TF.
-        with self.assertRaises(tf2.LookupException):
-            self._test_pose(
-                [0.1, -0.2, 0.0], tf.transformations.quaternion_from_euler(0, 0, 0),
-                quality_control_sensor + '_model_3_frame',
-                self.camera_above_box0 + '_shipping_box_0_frame'
+                quality_control_sensor + '_piston_rod_part_2_frame',
+                self.camera_above_agv1 + '_kit_tray_1_frame'
             )
 
     def _test_pose(self, position, orientation, frame_id, parent_frame_id='world'):
@@ -84,7 +93,7 @@ class TfTester(ExampleNodeTester):
         expected_pose.header.frame_id = parent_frame_id
 
         # Ensure that the transform is available.
-        self.tfBuffer.lookup_transform(
+        trans = self.tfBuffer.lookup_transform(
             expected_pose.header.frame_id, frame_id, rospy.Time(), rospy.Duration(1.0)
         )
 
@@ -101,8 +110,7 @@ class TfTester(ExampleNodeTester):
         q.z /= length
         q.w /= length
 
-        rospy.loginfo(
-            'Checking pose of "' + frame_id + '" in frame "' + expected_pose.header.frame_id + '"')
+        rospy.loginfo('Checking pose of "' + frame_id + '" in frame "' + expected_pose.header.frame_id + '"')
         rospy.loginfo('Expected:')
         rospy.loginfo(str(expected_pose))
         rospy.loginfo('Calculated:')
@@ -110,30 +118,14 @@ class TfTester(ExampleNodeTester):
 
         # Check that the transformed pose is as expected.
         tol = 0.05
-        self.assertTrue(
-            world_pose.header.frame_id == expected_pose.header.frame_id,
-            'transform frame_id incorrect')
-        self.assertTrue(
-            abs(world_pose.pose.position.x - expected_pose.pose.position.x) < tol,
-            'x position incorrect')
-        self.assertTrue(
-            abs(world_pose.pose.position.y - expected_pose.pose.position.y) < tol,
-            'y position incorrect')
-        self.assertTrue(
-            abs(world_pose.pose.position.z - expected_pose.pose.position.z) < tol,
-            'z position incorrect')
-        self.assertTrue(
-            abs(world_pose.pose.orientation.x - expected_pose.pose.orientation.x) < tol,
-            'x orientation incorrect')
-        self.assertTrue(
-            abs(world_pose.pose.orientation.y - expected_pose.pose.orientation.y) < tol,
-            'y orientation incorrect')
-        self.assertTrue(
-            abs(world_pose.pose.orientation.z - expected_pose.pose.orientation.z) < tol,
-            'z orientation incorrect')
-        self.assertTrue(
-            abs(world_pose.pose.orientation.w - expected_pose.pose.orientation.w) < tol,
-            'w orientation incorrect')
+        self.assertTrue(world_pose.header.frame_id == expected_pose.header.frame_id, 'transform frame_id incorrect')
+        self.assertTrue(abs(world_pose.pose.position.x - expected_pose.pose.position.x) < tol, 'x position incorrect')
+        self.assertTrue(abs(world_pose.pose.position.y - expected_pose.pose.position.y) < tol, 'y position incorrect')
+        self.assertTrue(abs(world_pose.pose.position.z - expected_pose.pose.position.z) < tol, 'z position incorrect')
+        self.assertTrue(abs(world_pose.pose.orientation.x - expected_pose.pose.orientation.x) < tol, 'x orientation incorrect')
+        self.assertTrue(abs(world_pose.pose.orientation.y - expected_pose.pose.orientation.y) < tol, 'y orientation incorrect')
+        self.assertTrue(abs(world_pose.pose.orientation.z - expected_pose.pose.orientation.z) < tol, 'z orientation incorrect')
+        self.assertTrue(abs(world_pose.pose.orientation.w - expected_pose.pose.orientation.w) < tol, 'w orientation incorrect')
 
 
 if __name__ == '__main__':

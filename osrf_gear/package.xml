@@ -10,9 +10,6 @@
   <author email="dhood@osrfoundation.org">D. Hood</author>
   <author email="william@osrfoundation.org">William Woodall</author>
 
-  <!-- iiwa_control, iiwa_description, iiwa_gazebo author -->
-  <author email="salvo.virga@tum.de">Salvo Virga</author>
-
   <!-- ur_gazebo authors -->
   <author>Alexander Bubeck</author>
   <author email="sedwards@swri.org">Shaun Edwards</author>
@@ -25,7 +22,6 @@
   <author email="fxm@ipa.fhg.de">Felix Messmer</author>
 
   <maintainer email="dhood@osrfoundation.org">D. Hood</maintainer>
-
   <license>Apache 2.0</license>
   <license>BSD</license>
 
@@ -38,8 +34,6 @@
   <depend>std_srvs</depend>
   <depend>tf</depend>
   <depend>geometry_msgs</depend>
-  <depend>rospkg</depend>
-  <depend>rospack</depend>
 
   <build_depend>message_generation</build_depend>
   <exec_depend>message_runtime</exec_depend>

@@ -5,4 +5,4 @@ build_*
 .DS_Store
 *.swp
 gear.sublime-*
-
+*.pyc

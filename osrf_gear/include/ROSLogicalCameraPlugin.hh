@@ -23,7 +23,7 @@
 
 #include <sdf/sdf.hh>
 
-#include "ignition/math/Pose3.hh"
+#include "gazebo/math/Pose.hh"
 #include "gazebo/common/Plugin.hh"
 #include "gazebo/common/UpdateInfo.hh"
 #include "gazebo/msgs/logical_camera_image.pb.h"
@@ -80,25 +80,16 @@ namespace gazebo
     protected: bool ModelToPublish(const std::string & modelName, const std::string & modelType);
 
     /// \brief Add noise to a model pose
-    protected: void AddNoise(ignition::math::Pose3d & pose);
+    protected: void AddNoise(math::Pose & pose);
 
     /// \brief Add model info to the message to be published
     protected: void AddModelToMsg(
-      const std::string & modelType, const ignition::math::Pose3d & modelPose,
+      const std::string & modelType, const math::Pose & modelPose,
       osrf_gear::LogicalCameraImage & imageMsg);
 
     /// \brief Publish the TF frame of a model
     protected: void PublishTF(
-      const ignition::math::Pose3d & pose, const std::string & parentFrame, const std::string & frame);
-
-    /// \brief Called when an activation/deactivation message received
-    public: void OnActivationMsg(ConstGzStringPtr &_msg);
-
-    /// \brief Subscriber to the activation topic.
-    protected: transport::SubscriberPtr activationSub;
-
-    /// \brief If true, publish to the ROS topic
-    protected: bool publishing = true;
+      const math::Pose & pose, const std::string & parentFrame, const std::string & frame);
 
     /// \brief Node for communication with gazebo
     protected: transport::NodePtr node;
@@ -128,14 +119,11 @@ namespace gazebo
     /// e.g. if model_name1 is whitelisted, both bin7|model_name1 and bin6|model_name1 will be published
     protected: std::vector<std::string> knownModelNames;
 
-    /// \brief If true, detected model type will be anonymized
-    protected: bool anonymizeModels;
-
     /// \brief Map of noise IDs to noise models
     protected: std::map<std::string, sensors::NoisePtr> noiseModels;
 
     /// \brief Pose of kit trays w.r.t. their parent AGV
-    protected: ignition::math::Pose3d kitTrayToAgv;
+    protected: math::Pose kitTrayToAgv;
 
     /// \brief TF broadcaster for model frames
     protected: boost::shared_ptr<tf::TransformBroadcaster> transformBroadcaster;

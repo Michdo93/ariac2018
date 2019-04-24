@@ -21,27 +21,27 @@ class UnthrottledGripperTester(GripperTester):
         # Pre-defined initial pose because sometimes the arm starts "droopy"
         self._send_arm_to_initial_pose()
 
-        # Pre-defined pose that puts the gripper in contact with a product.
-        self._send_arm_to_product()
+        # Pre-defined pose that puts the gripper in contact with a part.
+        self._send_arm_to_part()
 
-        # Pick up and drop the product multiple times.
+        # Pick up and drop the part multiple times.
         # Regression test for https://bitbucket.org/osrf/ariac/issues/61
-        for i in range(50):
+        for i in range(100):
             print('Enabling & disabling gripper for the {0}th time...'.format(i))
             self._enable_gripper()
             self._disable_gripper()
 
-        # Enable the gripper so that it picks up the product.
+        # Enable the gripper so that it picks up the part.
         self._test_enable_gripper()
 
-        # Move the product over the shipping box using a pre-defined sequence of poses.
-        self._send_arm_to_shipping_box()
+        # Move the part over the tray using a pre-defined sequence of poses.
+        self._send_arm_to_tray()
         self.assertTrue(
             self.comp_class.current_gripper_state.enabled, 'Gripper no longer enabled')
         self.assertTrue(
-            self.comp_class.current_gripper_state.attached, 'Product no longer attached')
+            self.comp_class.current_gripper_state.attached, 'Part no longer attached')
 
-        # Disable the gripper so that it drops the product.
+        # Disable the gripper so that it drops the part.
         self._test_disable_gripper()
 
         time.sleep(1.0)

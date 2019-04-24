@@ -1,5 +1,5 @@
 options:
-  fill_demo_shipment: false
+  fill_demo_tray: false
   insert_models_over_bins: true
   spawn_extra_models: true
   model_type_aliases:
@@ -10,8 +10,8 @@ orders:
   order_0:
     announcement_condition: time
     announcement_condition_value: 0.0
-    shipment_count: 2
-    products:
+    kit_count: 2
+    parts:
       part_0:
         type: order_part1
         pose:
