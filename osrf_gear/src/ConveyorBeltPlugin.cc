@@ -67,11 +67,26 @@ void ConveyorBeltPlugin::Load(physics::ModelPtr _model, sdf::ElementPtr _sdf)
   auto worldPtr = gazebo::physics::get_world();
   this->link = boost::static_pointer_cast<physics::Link>(
     worldPtr->GetEntity(linkName));
+
   if (!this->link)
   {
     gzerr << "Link not found" << std::endl;
     return;
   }
+
+  this->model = boost::static_pointer_cast<physics::Model>(this->link->GetModel());
+  if (!this->model)
+  {
+    gzerr << "Model not found" << std::endl;
+    return;
+  }
+
+  this->InitPoseBelt = this->model->GetWorldPose();
+  this->Init_euler_rot = this->InitPoseBelt.rot.GetAsEuler();
+
+  gzdbg << "Init PoseBelt: [" << this->InitPoseBelt.pos.x  << "," << this->InitPoseBelt.pos.y << "," << this->InitPoseBelt.pos.z << "]" << std::endl;
+  gzdbg << "Init BeltRPY: [" << this->Init_euler_rot.x  << "," << this->Init_euler_rot.y << "," << this->Init_euler_rot.z << "]" << std::endl;
+
 
   // Set the point where the link will be moved to its starting pose.
   this->limit = this->joint->GetUpperLimit(0) - 0.6;
@@ -107,9 +122,22 @@ void ConveyorBeltPlugin::OnUpdate()
     // found an incorrect value in childLinkPose within
     // Joint::SetPositionMaximal(). This workaround makes sure that the right
     // numbers are always used in our scenario.
+
+    /*
     const math::Pose childLinkPose(1.20997, 2.5998, 0.8126, 0, 0, -1.57);
     const math::Pose newChildLinkPose(1.20997, 2.98, 0.8126, 0, 0, -1.57);
     this->link->MoveFrame(childLinkPose, newChildLinkPose);
+    */
+    float beltpos = 0.88122;
+
+
+    const math::Pose childLinkPose(this->InitPoseBelt.pos.x,this->InitPoseBelt.pos.y, this->InitPoseBelt.pos.z+beltpos, this->Init_euler_rot.x,this->Init_euler_rot.y,this->Init_euler_rot.z);
+    const math::Pose newChildLinkPose(this->InitPoseBelt.pos.x - 1.0,this->InitPoseBelt.pos.y, this->InitPoseBelt.pos.z+beltpos, this->Init_euler_rot.x,this->Init_euler_rot.y,this->Init_euler_rot.z);
+    this->link->MoveFrame(childLinkPose, newChildLinkPose);
+
+    // We Reset this because the Hack doesnt allow different positions of the conveyor.
+    //this->joint->SetPosition(0, 0);
+
   }
 }
 

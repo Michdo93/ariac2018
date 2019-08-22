@@ -155,6 +155,15 @@ namespace gazebo
     /// \brief The belt's link.
     private: physics::LinkPtr link;
 
+    /// \brief The belt's Model.
+    private: physics::ModelPtr model;
+
+    // Init Pose Where the belt always resets
+    math::Pose InitPoseBelt;
+
+    // Rotation in euler
+    math::Vector3 Init_euler_rot;
+
     /// \brief When the joint reaches this point, it will go back to its initial
     /// position.
     private: math::Angle limit;
